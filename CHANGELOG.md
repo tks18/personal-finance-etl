@@ -2,6 +2,32 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [12.1.4](https://github.com/tks18/personal-finance-etl/compare/12.1.3...12.1.4) (2026-11-28)
+
+
+### Docs 📃
+
+* create studio integration plan ([017c8ec](https://github.com/tks18/personal-finance-etl/commit/017c8ec765ef379c30eea8aacb0a0f80417da379))
+
+
+### Code Refactoring 🖌
+
+* **operator:** decouple service and harden market probe ([f6043c2](https://github.com/tks18/personal-finance-etl/commit/f6043c28b059923d882202dda8700b70bcb9d87b))
+
+
+### Features 🔥
+
+* **desktop:** add dirty tracking, validation, and shortcuts ([0ad6ebe](https://github.com/tks18/personal-finance-etl/commit/0ad6ebec272d65dd4d9321096af83b705bdf4f3b))
+* **desktop:** make diagnostics and backup tasks non-blocking ([e10564d](https://github.com/tks18/personal-finance-etl/commit/e10564dda834a7b550f423959403694e79b3d81c))
+* **forensics:** add indexed model, LRU cache, and local time ([11f5f65](https://github.com/tks18/personal-finance-etl/commit/11f5f654d97283afc512720a230a5b9e7b1b11c0))
+* **studio:** add contracts, resolver, and process service ([ed41d6b](https://github.com/tks18/personal-finance-etl/commit/ed41d6be5c576afc8b3ffdfd6f3abd05a8dcc55d))
+* **studio:** add lifecycle service, doctor check, and facade ([1e0c71b](https://github.com/tks18/personal-finance-etl/commit/1e0c71b53f0e4bc15aa84d98f2e38b0880d62be3))
+
+
+### Tests 🧪
+
+* **studio:** add studio integration tests ([9078cd5](https://github.com/tks18/personal-finance-etl/commit/9078cd5304091e721ee4516b82924df0f1363b86))
+
 ### [12.1.3](https://github.com/tks18/personal-finance-etl/compare/12.1.2...12.1.3) (2026-11-25)
 
 
