@@ -41,6 +41,6 @@ __all__ = [
     "run_app",
 ]
 
-__version__ = "12.1.4"
+__version__ = "12.1.5"
 __author__ = "Sudharshan TK"
 PACKAGE_NAME = "personal-finance-etl"
