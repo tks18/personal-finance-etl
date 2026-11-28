@@ -1,207 +1,289 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/tks18/personal-finance-etl/master/src/personal_finance_etl/presentation/assets/logo.png" width="140" alt="Personal Finance ETL logo">
+  <img src="https://raw.githubusercontent.com/tks18/personal-finance-etl/master/src/personal_finance_etl/presentation/assets/logo.png" width="145" alt="Personal Finance ETL logo">
 </p>
 
 # Personal Finance ETL
 
 <p align="center">
-  <strong>Local-first financial systems engineering for evidence, accounting, analytics, tax, and FIRE.</strong>
+  <strong>Local-first financial systems engineering for evidence, accounting, analytics, tax, wealth, and FIRE.</strong>
 </p>
 
 <p align="center">
-  <em>From fragmented financial evidence to explainable financial state.</em>
+  <em>From fragmented financial evidence to reconciled, explainable financial truth.</em>
 </p>
 
 <p align="center">
-    <a href="https://pypi.org/project/personal-finance-etl/"><img src="https://img.shields.io/pypi/v/personal-finance-etl?label=PyPI" alt="PyPI"></a>
-    <img src="https://img.shields.io/badge/Python-3.13%2B-3776AB?logo=python&amp;logoColor=white" alt="Python">
-    <a href="https://www.gnu.org/licenses/gpl-3.0"><img src="https://img.shields.io/badge/License-GPL--3.0-blue.svg" alt="License: GPL-3.0"></a>
-    <img src="https://img.shields.io/badge/Compute-Polars-CD792C" alt="Polars">
-    <img src="https://img.shields.io/badge/Warehouse-DuckDB-FFF000?logo=duckdb&amp;logoColor=000" alt="DuckDB">
-    <img src="https://img.shields.io/badge/Control%20Plane-SQLite-003B57?logo=sqlite&amp;logoColor=white" alt="SQLite">
-    <img src="https://img.shields.io/badge/Desktop-CustomTkinter-1E293B" alt="CustomTkinter">
+  <a href="https://pypi.org/project/personal-finance-etl/"><img src="https://img.shields.io/pypi/v/personal-finance-etl?label=PyPI" alt="PyPI"></a>
+  <img src="https://img.shields.io/badge/Python-3.13%2B-3776AB?logo=python&logoColor=white" alt="Python">
+  <a href="https://www.gnu.org/licenses/gpl-3.0"><img src="https://img.shields.io/badge/License-GPL--3.0-blue.svg" alt="GPL-3.0-or-later"></a>
+  <img src="https://img.shields.io/badge/Compute-Polars-CD792C" alt="Polars">
+  <img src="https://img.shields.io/badge/Warehouse-DuckDB-FFF000?logo=duckdb&logoColor=000" alt="DuckDB">
+  <img src="https://img.shields.io/badge/Control%20Plane-SQLite-003B57?logo=sqlite&logoColor=white" alt="SQLite">
+  <img src="https://img.shields.io/badge/Desktop-CustomTkinter-1E293B" alt="CustomTkinter">
 </p>
 
 ---
 
-## Why I built this
+## Contents
 
-Personal finance data is rarely difficult because there is too little of it. It is difficult because the evidence is fragmented, inconsistent, historical, provider-shaped, and often financially ambiguous.
+- [Why PFETL exists](#why-pfetl-exists)
+- [The PFETL ecosystem](#the-pfetl-ecosystem)
+- [The system in one view](#the-system-in-one-view)
+- [Financial capabilities](#financial-capabilities)
+- [Data architecture](#data-architecture)
+- [Control Plane and evidence](#control-plane-and-evidence)
+- [Observability and recovery](#observability-and-recovery)
+- [Configuration and FinancialRules](#configuration-and-financialrules)
+- [Operator surfaces](#operator-surfaces)
+- [Analytics Studio integration](#analytics-studio-integration)
+- [Reliability model](#reliability-model)
+- [Testing philosophy](#testing-philosophy)
+- [Technology stack](#technology-stack)
+- [Installation](#installation)
+- [CLI](#cli)
+- [Repository architecture](#repository-architecture)
+- [What this project demonstrates](#what-this-project-demonstrates)
+- [Design principles](#design-principles)
+- [Project maturity](#project-maturity)
+- [Author](#author)
+- [License](#license)
+
+---
+
+# Why PFETL exists
+
+Personal finance data is rarely difficult because there is too little of it.
+
+It is difficult because the evidence is fragmented, provider-shaped, historical, multi-currency, and financially ambiguous.
 
 I built **Personal Finance ETL (PFETL)** as my own local financial systems platform to solve that problem properly.
 
-It ingests household records, broker statements, market prices, benchmark histories, FX evidence, tax inputs, and financial assumptions; preserves what was actually observed; reconstructs a canonical financial state; reconciles that state against reality; and publishes decision-ready analytical datasets.
+PFETL ingests household records, investment statements, reference data, market prices, benchmark histories, FX evidence, and financial assumptions; preserves what was actually observed; reconstructs canonical financial state; reconciles that state against external evidence; and publishes decision-ready analytical datasets.
 
-The result is not just an ETL pipeline and not just a dashboard backend.
+The system is designed to answer questions such as:
 
-PFETL is the system that decides:
+> **What evidence did I receive? What does it mean financially? What state follows from it? Does that state reconcile? Which assumptions produced it? Can I explain the result later?**
 
-> **What evidence did I receive? What does it mean financially? What state follows from it? Can I reconcile that state? What decisions can I support from it?**
+That makes PFETL more than an ETL pipeline.
 
-Everything runs locally. My financial data stays on my machine.
+It is the **financial truth engine** underneath my personal analytics ecosystem.
+
+Everything runs locally.
 
 ---
 
-## The system in one view
+# The PFETL ecosystem
+
+PFETL now has two deliberately separate products:
+
+```text
+PFETL
+├── Core
+│   ├── ingest
+│   ├── normalize
+│   ├── reconstruct
+│   ├── calculate
+│   ├── reconcile
+│   ├── preserve evidence
+│   └── publish financial truth
+│
+└── Analytics Studio
+    ├── explore
+    ├── compare
+    ├── visualize
+    ├── drill
+    ├── diagnose
+    ├── report
+    └── export
+```
+
+The boundary is intentional:
+
+> **Core owns truth. Analytics Studio owns interpretation and presentation.**
+
+**PFETL Analytics Studio:** [GitHub](https://github.com/tks18/pfetl-analytics-studio) · [PyPI](https://pypi.org/project/pfetl-analytics-studio/)
+
+Core does not contain analytical dashboards.
+
+Studio does not reimplement FIFO, tax methodology, XIRR, FX attribution, reconciliation, or FIRE calculations.
+
+The two applications communicate through explicit local contracts:
+
+```text
+Settings TOML
+FinancialRules TOML
+DuckDB
+Control Plane SQLite
+Forensic JSONL
+pipeline.lock
+process launch
+/healthz
+runtime metadata
+```
+
+---
+
+# The system in one view
 
 ```mermaid
 flowchart LR
     subgraph EVIDENCE["Financial Evidence"]
         HH["Household SQLite"]
-        ST["Broker / Investment Statements"]
+        INV["Broker / Investment Statements"]
         REF["Reference Data"]
         MKT["Market / Benchmark / FX"]
     end
 
-    subgraph TRUTH["Evidence & Operational Truth"]
+    subgraph CORE["PFETL Core"]
         RAW[("Raw Store")]
         CP[("SQLite Control Plane")]
-        BRONZE[("Bronze\n20 source contracts")]
+        B[("Bronze · 20")]
+        S[("Silver · 24")]
+        FIN["Financial Engines\nFIFO · Tax · Wealth · FIRE"]
+        G[("Gold · 22")]
+        OBS["Observability + Recovery"]
     end
 
-    subgraph STATE["Canonical Financial State"]
-        SILVER[("Silver\n24 canonical contracts")]
-        FIFO["FIFO / Lots"]
-        RECON["Reconciliation"]
-        TAX["Tax Evidence"]
-        WEALTH["Wealth / Cashflow"]
-        FIRE["FIRE / Monte Carlo"]
-    end
-
-    subgraph DECISION["Decision Surfaces"]
-        GOLD[("Gold\n22 analytical marts")]
+    subgraph SURFACES["Operator & Analytical Surfaces"]
         CLI["pfetl CLI"]
-        GUI["Desktop Operations Console"]
-        BI["Power BI / Analytics Consumers"]
+        GUI["CustomTkinter Operator Console"]
+        STUDIO["PFETL Analytics Studio"]
+        BI["Power BI / SQL Consumers"]
     end
 
     HH --> RAW
-    ST --> RAW
+    INV --> RAW
     REF --> RAW
     MKT --> RAW
 
     RAW --> CP
-    CP --> BRONZE
-    BRONZE --> SILVER
+    CP --> B
+    B --> S
+    S --> FIN
+    FIN --> G
 
-    SILVER --> FIFO
-    SILVER --> RECON
-    SILVER --> TAX
-    SILVER --> WEALTH
-    SILVER --> FIRE
+    CP --> OBS
+    FIN --> OBS
 
-    FIFO --> GOLD
-    RECON --> GOLD
-    TAX --> GOLD
-    WEALTH --> GOLD
-    FIRE --> GOLD
-
-    GOLD --> CLI
-    GOLD --> GUI
-    GOLD --> BI
+    G --> CLI
+    G --> GUI
+    G --> STUDIO
+    G --> BI
+    CP --> STUDIO
+    OBS --> GUI
+    OBS --> STUDIO
 ```
 
-PFETL deliberately separates four kinds of truth:
+PFETL separates several kinds of authority:
 
 | Layer | Question |
 |---|---|
 | **Observed evidence** | What files, records, prices, mappings, and parameters did the system actually receive? |
 | **Canonical financial state** | What do those observations mean in one consistent financial vocabulary? |
-| **Reconstructed / reconciled state** | What economic state follows from the evidence, and where does it disagree with observation? |
-| **Operational truth** | What happened during a run, what changed, what failed, and how can it be reconstructed later? |
+| **Reconstructed state** | What holdings, lots, valuations, tax events, and balances follow from that evidence? |
+| **Reconciliation evidence** | Where does reconstructed state disagree with external observation? |
+| **Operational truth** | What happened during a run, what changed, what failed, and how can it be reconstructed? |
+| **Decision surface** | Which stable analytical marts should downstream consumers use? |
 
-Gold is a **decision surface**, not an independent source of truth.
+Gold is a decision surface, not a second source of truth.
 
 ---
 
-## Financial capabilities
+# Financial capabilities
 
-### Household finance
+## Household finance
 
-PFETL reconstructs household financial activity across accounts and asset groups, including:
+PFETL reconstructs household financial activity across accounts and asset groups.
+
+Capabilities include:
 
 - income, expense, and transfer classification;
 - active vs passive income;
-- core vs non-core expenses;
+- core vs non-core expense;
 - operating, investing, and financing cashflow;
-- opening balances and account-state reconstruction;
+- opening-balance reconstruction;
+- account and asset state;
 - savings and investment rates;
-- income resilience metrics;
-- real vs nominal expense growth;
-- liquidity and runway measures;
+- income resilience;
+- expense-growth analysis;
+- liquidity and runway;
 - net-worth movement and attribution.
 
-The system treats household finance as a ledger problem first and an analytics problem second.
+Household finance is treated as a ledger problem first and an analytics problem second.
 
 ---
 
-### Investment accounting
+## Investment accounting
 
-The investment engine reconstructs positions from actual transaction evidence rather than relying only on broker snapshots.
+The investment engine reconstructs portfolio state from transaction evidence rather than relying only on broker snapshots.
 
 It supports:
 
-- deterministic purchase and sale identities;
+- deterministic transaction identities;
 - chronological FIFO lot matching;
 - partial lot depletion;
-- remaining cost-basis reconstruction;
+- remaining cost basis;
 - realized gain/loss events;
 - open-lot analytics;
 - broker quantity reconciliation;
 - market valuation;
-- portfolio weights and concentration;
+- portfolio weights;
+- concentration;
 - instrument/class/sector/industry/geography/country/currency views.
 
-Lot-level state remains auditable back to the underlying evidence.
+Lot-level state remains traceable to the evidence that created it.
 
 ---
 
-### Performance, benchmark, and FX attribution
+## Performance, benchmark, and FX
 
-PFETL separates investment performance into economically meaningful components.
+PFETL separates portfolio performance into economically meaningful components.
 
-It calculates and publishes measures including:
+Measures include:
 
-- invested value and current value;
+- invested value;
+- market value;
 - absolute return;
 - CAGR;
 - XIRR;
 - after-tax XIRR;
 - benchmark XIRR;
-- active return and alpha;
+- active return;
 - maximum drawdown;
 - asset P&L;
 - FX P&L;
 - FX contribution;
-- local-currency and base-currency valuation;
-- portfolio concentration using Top-1 / Top-5 / Top-10, HHI, and effective holdings.
+- local-currency valuation;
+- base-currency valuation;
+- concentration using Top-N, HHI, and effective holdings.
 
-This makes a multi-currency portfolio explainable instead of collapsing everything into one final return number.
+A multi-currency portfolio therefore remains explainable instead of collapsing into one final return number.
 
 ---
 
-### Tax evidence
+## Tax evidence
 
-Tax is treated as a first-class financial domain, not a reporting afterthought.
+Tax is a first-class financial domain.
 
-PFETL derives:
+PFETL derives and publishes:
 
 - holding-period classification;
 - realized tax events;
 - STCG / LTCG treatment;
 - tax heads and sub-heads;
 - exemption-aware analytical treatment;
-- tax-if-sold estimates for open lots;
+- indicative tax-if-sold estimates;
 - unrealized LTCG / STCG exposure;
-- tax-loss harvesting signals;
+- harvesting signals;
 - LTCG maturity ladders;
-- financial-year tax summaries and reconciliation.
+- financial-year summaries;
+- tax reconciliation evidence.
 
-Tax outputs are analytical evidence and planning support, not a substitute for statutory filing.
+Tax outputs are analytical evidence and planning support, not statutory filing advice.
 
 ---
 
-### Wealth and FIRE
+## Wealth and FIRE
 
 PFETL combines household and investment state into long-horizon financial planning.
 
@@ -210,84 +292,82 @@ Capabilities include:
 - market and book net worth;
 - net-worth change attribution;
 - wealth composition;
-- emergency-fund and liquidity coverage;
-- safe-withdrawal-rate based FI targets;
-- Coast FI and target-age analysis;
-- required savings / investment rates;
+- liquidity and emergency coverage;
+- FI targets;
+- Coast FI;
+- target-age analysis;
+- required savings/investment rates;
 - wealth velocity;
 - deterministic FIRE projections;
 - Monte Carlo simulation;
-- percentile outcomes and success probabilities;
-- configurable macro, return, inflation, and planning assumptions.
+- percentile outcomes;
+- success probabilities;
+- configurable return, inflation, and planning assumptions.
 
-Financial methodology lives in **FinancialRules**, so changing an assumption does not require changing Python code.
+Financial methodology lives in **FinancialRules**, not scattered hardcoded literals.
 
 ---
 
-## Data architecture
+# Data architecture
 
-PFETL uses a local medallion-style analytical warehouse, but the layers are intentionally financial rather than generic.
+PFETL uses a local medallion-style analytical warehouse with finance-specific ownership.
 
-### Bronze · 20 source-oriented contracts
+## Bronze · 20 source contracts
 
-Bronze preserves normalized source evidence with provenance.
+Bronze preserves normalized source evidence and provenance.
 
-Examples include:
-
-- household categories, assets, currencies, and transactions;
-- mutual-fund and equity statements;
-- instrument and benchmark reference data;
-- opening balances;
-- FX rates;
-- benchmark histories;
-- US equity prices.
+It covers source-oriented financial datasets including household records, investment statements, reference data, opening balances, market evidence, benchmarks, and FX.
 
 Bronze stays close to evidence.
 
-### Silver · 24 canonical contracts
+## Silver · 24 canonical contracts
 
 Silver represents canonical financial state.
 
-It contains:
+It contains dimensions and facts for:
 
-- calendar and financial-year dimensions;
-- income / expense / asset / currency dimensions;
-- canonical household transactions;
+- calendar and financial year;
+- household categories and assets;
+- canonical transactions;
 - opening balances;
-- investment purchases, sales, market data, and benchmarks;
-- lot analytics;
+- investments;
+- market and benchmark evidence;
+- acquisition lots;
 - realized events;
 - reconciliation events;
 - tax events.
 
 Silver is where provider-shaped evidence becomes PFETL-shaped finance.
 
-### Gold · 22 analytical marts
+## Gold · 22 analytical marts
 
-Gold publishes decision-oriented analytical surfaces for:
+Gold publishes decision-oriented analytical surfaces spanning:
 
-- tax;
-- monthly finance;
+- household finance;
+- monthly cashflow;
+- budget;
 - wealth;
-- cashflow;
-- budget variance;
 - FIRE;
 - portfolio summary;
-- investment allocation and performance across multiple dimensions.
+- allocation;
+- investment performance;
+- tax.
 
-Gold is optimized for downstream consumption, including **Power BI** and the future **PFETL Analytics Studio**.
+Gold is optimized for read-only downstream consumption by Power BI, SQL tools, and **PFETL Analytics Studio**.
 
 ---
 
-## Control Plane, provenance, and recovery
+# Control Plane and evidence
 
-PFETL does not treat pipeline execution as a black box.
+PFETL does not treat execution as a black box.
 
 A dedicated SQLite Control Plane tracks operational truth including:
 
-- run lifecycle and commit state;
-- artifact discovery and synchronization;
-- immutable source payload history;
+- run lifecycle;
+- commit state;
+- artifact discovery;
+- source synchronization;
+- immutable payload history;
 - source change events;
 - provider requests;
 - failures;
@@ -297,105 +377,75 @@ A dedicated SQLite Control Plane tracks operational truth including:
 - sync summaries;
 - recovery state.
 
-This lets a historical run answer not just *what did the pipeline produce?*, but also:
+A historical run can therefore answer not only:
 
-> **Which inputs, settings, financial rules, provider requests, and execution path produced it?**
+> What did the pipeline produce?
+
+but also:
+
+> Which evidence, configuration, financial rules, provider calls, and execution path produced it?
 
 ---
 
-## Observability
+# Observability and recovery
 
-PFETL uses a single structured observability path with multiple downstream consumers.
+PFETL uses one structured observability path with multiple downstream consumers.
 
 ```mermaid
 flowchart TD
-    APP["Application / Domain / Workers"]
+    APP["Application · Domain · Workers"]
     EMIT["Structured Observability Emitter"]
-
     UI["User Narrative\nCLI + Desktop"]
-    FORENSIC["Forensic JSONL\nFull structured lineage"]
-    CONTROL["Control Plane\nDurable run metadata"]
+    JSONL["Forensic JSONL\nStructured lineage"]
+    CP["Control Plane\nDurable run metadata"]
 
     APP --> EMIT
     EMIT --> UI
-    EMIT --> FORENSIC
-    EMIT --> CONTROL
+    EMIT --> JSONL
+    EMIT --> CP
 ```
 
-Every event can carry structured context such as:
+Events can carry context such as:
 
 - run ID;
-- stage and component;
-- operation and parent operation;
+- stage;
+- component;
+- operation;
+- parent operation;
 - entity identity;
 - duration;
-- row counts;
-- provider and attempt;
+- rows;
+- provider;
+- attempt;
 - cache state;
-- worker / batch context;
-- settings and rules fingerprints;
+- worker/batch;
+- commit state;
+- Settings/Rules fingerprints;
 - structured exception information;
 - remediation hints.
 
-The forensic JSONL stream is designed so a run can be reconstructed end to end without reproducing the failure first.
+Multiprocessing workers feed the same observability architecture through queue sinks.
 
-Multiprocessing workers feed the same observability architecture through queue sinks rather than creating a second logging system.
+There is no second worker logging universe.
 
----
+Recovery capabilities include:
 
-## Desktop operations console
-
-PFETL includes a local **CustomTkinter** desktop application focused on operating the financial engine, not replacing downstream analytics.
-
-The UI provides four focused workspaces:
-
-### ▶ Pipeline Run
-
-- launch the full pipeline;
-- live progress and execution narrative;
-- responsive background execution;
-- snapshot and restore;
-- operation interlocking and truthful runtime status.
-
-### ⚙ Configuration
-
-Visual editors for both:
-
-- **Settings** — operational/runtime configuration;
-- **FinancialRules** — financial methodology and assumptions.
-
-The editors are generated from typed Pydantic models, support recent profiles, preserve TOML structure/comments, validate before saving, and use atomic writes.
-
-### 📋 Forensic Logs
-
-- live execution narrative;
-- historical JSONL trace selection;
-- severity/stage/component/outcome filters;
-- debounced full-text search;
-- cached background parsing;
-- paginated event inspection;
-- structured context, error, lineage, and remediation detail.
-
-### 🩺 System & Health
-
-- pipeline/lock state;
-- warehouse and Control Plane health;
-- table-contract inventory;
-- source/storage information;
-- system metadata;
-- actionable `doctor` diagnostics.
-
-The Core UI deliberately stops at **configuration, execution, observability, diagnosis, and recovery**. Rich financial exploration belongs downstream.
+- coordinated database snapshots;
+- restore;
+- recovery-required state;
+- run-state inspection;
+- retained evidence;
+- operator diagnostics.
 
 ---
 
-## Configuration philosophy
+# Configuration and FinancialRules
 
-PFETL separates two concepts that should not be mixed:
+PFETL separates **operational configuration** from **financial methodology**.
 
-### Settings
+## Settings
 
-Operational facts such as:
+Settings own operational facts such as:
 
 - source paths;
 - database locations;
@@ -403,75 +453,316 @@ Operational facts such as:
 - worker counts;
 - DuckDB threads;
 - provider retry behavior;
-- market-data staleness and fetch windows.
+- market-data windows;
+- staleness policies.
 
-### FinancialRules
+## FinancialRules
 
-Financial methodology such as:
+FinancialRules own methodology and assumptions such as:
 
-- tax assumptions;
-- expense analytics rules;
+- tax treatment;
+- expense analytics;
 - income grouping;
 - portfolio tolerances;
 - FIRE assumptions;
 - inflation and return assumptions;
 - Monte Carlo parameters;
 - target allocations;
-- LTCG maturity windows.
+- LTCG maturity rules.
 
-The rule is simple:
+The rule is:
 
-> **If I may reasonably change the assumption without changing the algorithm, it belongs in configuration, not hardcoded Python.**
+> **If an assumption can reasonably change without changing the algorithm, it belongs in configuration, not hardcoded Python.**
+
+Both models are typed, validated, and editable through the Core desktop UI.
 
 ---
 
-## Reliability model
+# Operator surfaces
+
+PFETL exposes one product command:
+
+```text
+pfetl
+```
+
+and two operator experiences:
+
+```text
+CLI
++
+CustomTkinter Desktop
+```
+
+The Core UI deliberately focuses on operating the financial engine.
+
+It is not an analytics dashboard.
+
+---
+
+## Pipeline Run
+
+The Run workspace provides:
+
+- active Settings profile;
+- active FinancialRules profile;
+- pipeline launch;
+- progress;
+- live narrative;
+- snapshot;
+- restore;
+- operation interlocking;
+- truthful runtime status;
+- Analytics Studio lifecycle controls.
+
+Pipeline execution remains outside Tk's main thread/process interaction path.
+
+---
+
+## Configuration
+
+The desktop UI provides structured editors for:
+
+```text
+Settings
+FinancialRules
+```
+
+The editors are driven by typed Pydantic metadata and support:
+
+- recent profiles;
+- browse;
+- reload;
+- validation;
+- Save;
+- Save As;
+- dirty-state protection;
+- inline validation feedback;
+- atomic TOML writes;
+- preservation of TOML comments/order.
+
+Changing financial assumptions no longer requires editing Python.
+
+---
+
+## Logs
+
+The Logs workspace separates three concepts:
+
+```text
+PFETL Live Narrative
+PFETL Forensic JSONL
+Analytics Studio Process
+```
+
+### Live Narrative
+
+A user-facing execution story projected from structured Core events.
+
+### Forensic JSONL
+
+Historical structured event inspection with:
+
+- cached background parsing;
+- search;
+- filters;
+- pagination;
+- event detail;
+- lineage;
+- errors;
+- remediation context.
+
+### Analytics Studio Process
+
+Bounded stdout/stderr from the supervised Studio child process.
+
+Studio process output is **not** injected into PFETL's canonical forensic JSONL.
+
+---
+
+## System & Health
+
+System inspection includes:
+
+- pipeline lock;
+- DuckDB health;
+- Raw Store health;
+- Control Plane health;
+- latest run;
+- recovery state;
+- warehouse inventory;
+- active paths;
+- application/runtime information;
+- actionable Doctor diagnostics.
+
+Blocking inspection work runs asynchronously from Tk.
+
+---
+
+# Analytics Studio integration
+
+**Analytics Studio:** [GitHub](https://github.com/tks18/pfetl-analytics-studio) · [PyPI](https://pypi.org/project/pfetl-analytics-studio/)
+
+PFETL Core can supervise the separately installed **PFETL Analytics Studio** server directly from the desktop application.
+
+This integration is intentionally process-based.
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant C as PFETL Core
+    participant S as Studio Server
+    participant B as Browser
+
+    U->>C: Start Studio
+    C->>C: Validate active Settings + FinancialRules
+    C->>S: Launch server process with active profile
+    S-->>C: Runtime metadata
+    C->>S: GET /healthz
+    S-->>C: ready
+    C->>B: Open resolved Studio URL
+    U->>C: Stop / Restart
+    C->>S: Terminate owned process
+```
+
+Core passes the exact active:
+
+```text
+Settings TOML
+FinancialRules TOML
+```
+
+to Studio.
+
+No profile reselection is required.
+
+If the active Core profile changes while Studio is running, Core marks:
+
+```text
+Restart required
+```
+
+rather than attempting unsafe live cross-process mutation.
+
+---
+
+## Studio lifecycle controls
+
+Core exposes:
+
+```text
+Start Studio
+Open
+Restart
+Stop
+Logs
+```
+
+with states such as:
+
+```text
+Stopped
+Starting
+Ready
+Stopping
+Failed
+Restart required
+```
+
+Readiness is determined by Studio's `/healthz`, not merely by an open port.
+
+Core captures Studio stdout/stderr through background readers and projects it into the existing bounded Tk log architecture.
+
+---
+
+## Studio discovery
+
+Studio is intentionally **not required to be embedded inside the Core executable**.
+
+Core can resolve a launchable Studio installation through supported paths such as:
+
+- user-selected standalone executable;
+- global `pfetl-studio-server` / Studio CLI;
+- installed Python environment/module;
+- sibling development repository;
+- optional bundled distribution path where available.
+
+This keeps both products independently releasable.
+
+---
+
+## Pipeline coexistence
+
+Core does not kill Studio when the financial pipeline starts.
+
+Studio already respects PFETL's `pipeline.lock` and avoids unsafe analytical reads while Core is publishing.
+
+The Core UI can therefore show:
+
+```text
+Studio Ready · Analytics locked
+```
+
+during pipeline execution.
+
+---
+
+# Reliability model
 
 PFETL is designed to fail visibly rather than silently.
 
-Key safeguards include:
+Safeguards include:
 
 - deterministic identities;
 - typed contracts;
 - schema validation;
-- explicit reconciliation events;
+- explicit reconciliation;
 - Control Plane run states;
 - immutable configuration/rules provenance;
-- atomic warehouse publication;
+- controlled publication;
 - recovery detection;
-- coordinated snapshots and restore;
-- bounded observability payloads;
-- structured error context;
-- source-hash and artifact tracking.
+- snapshots and restore;
+- bounded observability;
+- source-hash tracking;
+- artifact history;
+- process supervision;
+- health checks.
 
-The emphasis is not “never fail.”
+The goal is not:
+
+> never fail.
 
 It is:
 
-> **Know exactly what happened, preserve the evidence, and recover without corrupting financial truth.**
+> **Know what happened, preserve the evidence, protect financial truth, and recover deliberately.**
 
 ---
 
-## Testing philosophy
+# Testing philosophy
 
-The test suite is intentionally small and financially meaningful.
+The test suite is intentionally compact and financially meaningful.
 
-Rather than preserving historical refactor-phase tests, PFETL now focuses on production-confidence tests with hand-checkable numerical fixtures.
+It focuses on production confidence rather than preserving historical refactor-phase tests.
 
 Coverage includes:
 
 - full pipeline execution from Control Plane through Gold;
 - household ledger identities;
-- income, expense, cashflow, and balance calculations;
-- FIFO lot depletion and deterministic IDs;
-- realized gains and remaining cost basis;
+- income, expense, cashflow, and balances;
+- FIFO lot depletion;
+- deterministic lot identities;
+- realized gains;
+- remaining cost basis;
 - tax classification;
-- FX and benchmark attribution;
+- FX attribution;
+- benchmark attribution;
 - wealth and FIRE outputs;
 - deterministic simulation behavior;
-- observability and operational integrity;
-- Settings and FinancialRules editor round-trips;
-- forensic-log and System UI behavior.
+- operational integrity;
+- Settings and FinancialRules round-trips;
+- forensic-log behavior;
+- System/Doctor behavior;
+- Analytics Studio lifecycle integration.
 
 Example FIFO golden case:
 
@@ -480,23 +771,23 @@ Buy 100 @ ₹100
 Buy  50 @ ₹120
 Sell 120 @ ₹150
 
-FIFO result
-├── First lot: 100 disposed
-├── Second lot: 20 disposed
+FIFO
+├── Lot 1: 100 disposed
+├── Lot 2: 20 disposed
 ├── Remaining quantity: 30
 └── Remaining basis: ₹3,600
 ```
 
-The tests assert the actual money, quantities, identities, and classifications, not merely that classes or columns exist.
+The tests assert actual money, quantities, identities, and classifications rather than merely checking that a class exists.
 
 ---
 
-## Technology stack
+# Technology stack
 
 | Area | Technology |
 |---|---|
 | Language | Python 3.13+ |
-| Dataframes / compute | Polars |
+| Compute | Polars |
 | Analytical warehouse | DuckDB |
 | Control Plane / Raw Store | SQLite |
 | Validation / configuration | Pydantic |
@@ -508,89 +799,91 @@ The tests assert the actual money, quantities, identities, and classifications, 
 | Desktop | CustomTkinter |
 | Terminal UX | Rich |
 | Concurrency | multiprocessing + worker queues |
+| Studio supervision | subprocess + psutil + `/healthz` |
 | Packaging | Hatchling + PyInstaller |
-| Quality | Ruff, Mypy, Pyright, Pylint, Pytest |
+| Quality | Ruff · Mypy · Pyright · Pylint · Pytest |
 
 ---
 
-## Operator CLI
+# Installation
 
-One executable owns the product surface:
+PFETL requires **Python 3.13+**.
 
-```bash
-# Launch the desktop application
-pfetl
-
-# Explicit GUI launch
-pfetl --gui
-
-# Run the complete pipeline
-pfetl run --config config.toml --rules rules.toml
-
-# Fully unattended execution
-pfetl run --config config.toml --rules rules.toml --cron
-
-# Operational status
-pfetl status --config config.toml
-
-# System and warehouse information
-pfetl info --config config.toml
-
-# Actionable health diagnostics
-pfetl doctor --config config.toml --rules rules.toml
-
-# Coordinated DuckDB + SQLite snapshot
-pfetl snapshot --config config.toml
-
-# Restore a previous snapshot
-pfetl restore backup_archive.zip --config config.toml
-
-# Version
-pfetl --version
-```
-
----
-
-## Installation
-
-PFETL targets **Python 3.13+**.
-
-```bash
-git clone https://github.com/tks18/personal-finance-etl.git
-cd personal-finance-etl
-
-# Recommended
-uv sync
-
-# Run
-uv run pfetl
-```
-
-Or install from PyPI:
+## PyPI
 
 ```bash
 pip install personal-finance-etl
 pfetl
 ```
 
-PFETL is local-first. Source files, databases, logs, and generated analytical state remain on the local machine.
+## From source
+
+```bash
+git clone https://github.com/tks18/personal-finance-etl.git
+cd personal-finance-etl
+
+uv sync
+uv run pfetl
+```
+
+PFETL is local-first.
+
+Financial sources, databases, logs, and analytical state remain on the local machine.
 
 ---
 
-## Repository architecture
+# CLI
+
+```bash
+# Desktop
+pfetl
+
+# Explicit GUI
+pfetl --gui
+
+# Complete pipeline
+pfetl run --config config.toml --rules rules.toml
+
+# Unattended execution
+pfetl run --config config.toml --rules rules.toml --cron
+
+# Operational status
+pfetl status --config config.toml
+
+# System / warehouse information
+pfetl info --config config.toml
+
+# Actionable diagnostics
+pfetl doctor --config config.toml --rules rules.toml
+
+# Snapshot
+pfetl snapshot --config config.toml
+
+# Restore
+pfetl restore backup_archive.zip --config config.toml
+
+# Version
+pfetl --version
+```
+
+The desktop can additionally supervise Analytics Studio using the active Settings and FinancialRules profile.
+
+---
+
+# Repository architecture
 
 ```text
 src/personal_finance_etl/
 ├── application/       # orchestration and use cases
-├── bootstrap/         # dependency assembly / composition
+├── bootstrap/         # dependency composition
 ├── config/            # Settings + FinancialRules
 ├── contracts/         # typed cross-boundary contracts
 ├── domain/            # financial meaning and algorithms
-├── infrastructure/    # stores, providers, observability, recovery
-└── presentation/      # CLI + CustomTkinter operator surfaces
+├── infrastructure/    # stores, providers, observability, recovery, Studio process
+└── presentation/      # CLI + CustomTkinter
 ```
 
-The structure is intentionally ownership-driven:
+Ownership model:
 
 ```text
 application
@@ -609,7 +902,7 @@ domain
 → what does the finance mean?
 
 infrastructure
-→ how is persistence / I/O / recovery implemented?
+→ how are persistence, I/O, recovery and child processes implemented?
 
 presentation
 → how does a human operate and inspect the system?
@@ -617,150 +910,154 @@ presentation
 
 ---
 
-## What this project demonstrates
+# What this project demonstrates
 
-PFETL sits at the intersection of several disciplines I work across.
+PFETL sits at the intersection of finance, accounting, data engineering, quantitative analytics, software architecture, reliability engineering, and product engineering.
 
-### Finance & accounting
+## Finance & accounting
 
-- household financial-state reconstruction;
-- investment accounting and FIFO;
+- household financial reconstruction;
+- investment accounting;
+- FIFO;
 - realized / unrealized P&L;
 - multi-currency attribution;
 - benchmark analysis;
 - tax evidence;
-- wealth analytics;
-- FIRE and financial planning.
+- wealth;
+- FIRE.
 
-### Data engineering
+## Data engineering
 
-- ingestion from heterogeneous evidence;
-- deterministic transformation DAGs;
-- medallion-style warehouse design;
-- typed data contracts;
-- schema and grain ownership;
-- DuckDB analytical modeling;
+- heterogeneous ingestion;
+- deterministic transformations;
+- medallion warehouse design;
+- typed contracts;
+- DuckDB analytical modelling;
 - SQLite operational metadata;
-- source lineage and artifact tracking;
+- source lineage;
+- artifact history;
 - incremental synchronization.
 
-### Software engineering
+## Software engineering
 
 - object-oriented design;
-- SRP / SOLID-oriented boundaries;
-- typed interfaces and Pydantic models;
+- typed interfaces;
 - dependency composition;
 - multiprocessing;
-- deterministic identity design;
-- recovery and snapshot semantics;
+- deterministic identity;
+- recovery semantics;
 - structured observability;
-- desktop and CLI product surfaces;
-- packaging and release engineering.
+- CLI;
+- desktop UI;
+- child-process supervision;
+- packaging.
 
-### Analytics & quantitative engineering
+## Quantitative analytics
 
 - XIRR / CAGR;
 - benchmark-relative performance;
 - FX decomposition;
-- concentration analytics;
+- concentration;
 - cashflow and wealth attribution;
-- deterministic and stochastic FIRE modeling;
-- Monte Carlo simulation;
-- Power BI-ready analytical marts.
+- deterministic and stochastic FIRE;
+- Monte Carlo simulation.
 
-### Product engineering
+## Product engineering
 
 - local-first privacy;
 - operator-focused UX;
-- configurable financial methodology;
-- maintainable configuration editors;
+- configurable methodology;
+- typed configuration editors;
 - production-confidence golden tests;
-- diagnostics designed for real failure investigation.
+- actionable diagnostics;
+- Analytics Studio orchestration.
 
-This project is where my background as a **Chartered Accountant** and my work in **analytics, data engineering, and software engineering** converge into one system.
+This project is where my background as a **Chartered Accountant** and my work across **analytics, data engineering, and software engineering** converge into one system.
 
 > **Finance gives me the questions. Data gives me the structure. Software engineering lets me build the answers.**
 
-Konjam over-ah poiduchu. Worth-u. 😂
-
 ---
 
-## Design principles
-
-PFETL has accumulated a lot of capability, but the final architecture is intentionally conservative.
+# Design principles
 
 1. **Financial correctness gets complexity.**
 2. **Operational reliability gets complexity.**
-3. **Anything that saves recurring manual work can earn complexity.**
+3. **Recurring manual friction may earn complexity.**
 4. **Extensibility by itself is not a product requirement.**
 5. **Configuration owns assumptions; code owns algorithms.**
-6. **Observed evidence is preserved before it is interpreted.**
+6. **Observed evidence is preserved before interpretation.**
 7. **Reconciliation is better than silent agreement.**
-8. **One operational event should feed every presentation, not several logging systems.**
+8. **One operational event should feed every Core presentation.**
 9. **Derived state should be rebuildable.**
-10. **Mature systems should become boring to operate.**
-
-PFETL is now intentionally in that last stage.
+10. **Analytics belongs downstream from canonical truth.**
+11. **Mature systems should become boring to operate.**
 
 ---
 
-## Downstream analytics
+# Project maturity
 
-PFETL Core is the financial truth engine.
+PFETL is built primarily for my own financial workflow.
 
-Today, Gold marts can be consumed directly from DuckDB by:
+That is an intentional product constraint.
 
-- Microsoft Power BI;
-- Excel;
-- Jupyter / Python;
-- SQL clients;
-- other read-only analytical consumers.
-
-A separate **PFETL Analytics Studio** is planned as the rich exploration and reporting companion. It will consume PFETL's DuckDB warehouse, Control Plane, historical run evidence, Settings, and FinancialRules without duplicating the financial methodology inside Core.
-
-The boundary is deliberate:
+It optimizes for:
 
 ```text
-PFETL Core
-    → calculate and preserve financial truth
+correctness
+over
+generic onboarding
 
-Analytics consumers
-    → explore, visualize, compare, and report that truth
+explainability
+over
+black-box automation
+
+local control
+over
+cloud dependence
+
+maintainability
+over
+architecture for architecture's sake
+
+real monthly usefulness
+over
+hypothetical breadth
 ```
 
----
+Core is now in steady-state engineering.
 
-## Project maturity
+Future changes should originate from:
 
-PFETL is not optimized for arbitrary external source onboarding or multi-user SaaS deployment.
+- a genuine financial-rule change;
+- a provider/source change;
+- an observed bug;
+- a concrete operating friction;
+- an upstream/downstream compatibility requirement.
 
-It is a deeply personalized financial system built primarily for my own financial workflow.
+Not from another architecture program.
 
-That constraint is intentional.
+The reactor works.
 
-It lets the project optimize for:
-
-- correctness over generic extensibility;
-- explainability over black-box automation;
-- local control over cloud dependence;
-- maintainability over architecture for architecture's sake;
-- real monthly usefulness over hypothetical product breadth.
-
-The Core architecture is considered mature. Future changes should be driven by observed financial requirements, provider/source changes, actual bugs, or concrete operating friction rather than continuous redesign.
+Please stop redesigning the reactor. 😂⚛️
 
 ---
 
-## Author
+# Author
 
-**Sudharshan TK (Shan)**  
+**Shan**
+
 **Chartered Accountant × Data & Software Engineer**
 
-PFETL is the result of treating personal finance as both a financial-modeling problem and a software-engineering problem.
+PFETL began as a way to consolidate my own finances.
 
-Built locally. Auditable end to end. Designed to explain the numbers, not just display them.
+It became a financial systems engineering project spanning evidence, accounting, data engineering, quant, tax, reliability, observability, desktop product engineering, and analytical consumption.
+
+Built locally. Auditable end to end. Designed to explain the numbers, not merely display them.
 
 ---
 
-## License
+# License
 
 Licensed under the **GNU General Public License v3.0 or later (GPL-3.0-or-later)**.
+
+See [LICENSE](LICENSE).
