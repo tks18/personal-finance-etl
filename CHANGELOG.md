@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [12.1.5](https://github.com/tks18/personal-finance-etl/compare/12.1.4...12.1.5) (2026-11-28)
+
+
+### Bug Fixes 🛠
+
+* **infra/studio:** fix subprocess.CREATE_NO_WINDOW only exists on Windows ([b311e53](https://github.com/tks18/personal-finance-etl/commit/b311e53bfadd347ab065f7d5047131bea0de0b1d))
+
 ### [12.1.4](https://github.com/tks18/personal-finance-etl/compare/12.1.3...12.1.4) (2026-11-28)
 
 
