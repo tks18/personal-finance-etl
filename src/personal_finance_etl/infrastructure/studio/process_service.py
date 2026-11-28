@@ -268,7 +268,9 @@ class StudioProcessService(StudioProcessController):  # pylint: disable=too-many
             self._active_rules_path = request.rules_path
 
             argv = self._build_launch_argv(cmd.argv_prefix, request)
-            creation_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+            creation_flags = (
+                int(getattr(subprocess, "CREATE_NO_WINDOW", 0)) if sys.platform == "win32" else 0
+            )
             try:
                 proc = subprocess.Popen(  # pylint: disable=consider-using-with
                     argv,
