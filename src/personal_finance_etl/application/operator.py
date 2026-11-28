@@ -425,6 +425,24 @@ class OperatorService:
             remediation="Check internet connection if market prices and FX rate syncs are needed.",
         )
 
+    def _check_studio(self) -> DoctorCheckResult:
+        health = self._inspector.check_studio_health()
+        if health.available:
+            return DoctorCheckResult(
+                name="Analytics Studio",
+                status="PASS",
+                message=f"Analytics Studio ready ({health.source}): {health.command_preview}",
+            )
+        return DoctorCheckResult(
+            name="Analytics Studio",
+            status="WARN",
+            message=health.error_message or "Analytics Studio is not installed or configured.",
+            remediation=(
+                "Install 'pfetl-analytics-studio' via pip/uv or select its executable in "
+                "System & Health."
+            ),
+        )
+
     def run_doctor(self) -> DoctorReport:
         """Execute actionable health checks, isolating failures without raw tracebacks."""
         settings = self._load_settings_safe()
@@ -448,6 +466,7 @@ class OperatorService:
             checks.append(lock_check)
 
         checks.append(self._check_market_data())
+        checks.append(self._check_studio())
 
         passed = sum(1 for c in checks if c.status == "PASS")
         warns = sum(1 for c in checks if c.status == "WARN")

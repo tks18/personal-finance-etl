@@ -34,6 +34,7 @@ from personal_finance_etl.application.operator import (
 )
 from personal_finance_etl.application.pipeline.orchestrator import ETLOrchestrator
 from personal_finance_etl.application.pipeline.worker import WorkerPoolCoordinator
+from personal_finance_etl.application.studio import StudioLifecycleService
 from personal_finance_etl.config.financial_rules import FinancialRules
 from personal_finance_etl.config.settings import Settings
 from personal_finance_etl.contracts.event_transport import EventQueue
@@ -45,12 +46,14 @@ from personal_finance_etl.contracts.recovery import (
     SnapshotOutcome,
     SnapshotResult,
 )
+from personal_finance_etl.contracts.studio import StudioLogLine, StudioStateSnapshot
 from personal_finance_etl.infrastructure.configuration.toml_store import (
     TomlRulesStore,
     TomlSettingsStore,
 )
 from personal_finance_etl.infrastructure.preferences import PreferencesManager
 from personal_finance_etl.infrastructure.recovery.backup import SystemBackupManager
+from personal_finance_etl.infrastructure.studio import StudioProcessService
 
 __all__ = ["ContainerProtocol", "PersonalFinanceEngine"]
 
@@ -94,6 +97,7 @@ class PersonalFinanceEngine:  # pylint: disable=too-many-public-methods
         self._prefs = PreferencesManager()
         self._toml_store = TomlSettingsStore()
         self._rules_store = TomlRulesStore()
+        self._studio_service: StudioLifecycleService | None = None
 
     # --- Configuration Management ---
 
@@ -397,6 +401,103 @@ class PersonalFinanceEngine:  # pylint: disable=too-many-public-methods
             )
 
         return events, detected_run_id
+
+    # --- Analytics Studio Process Orchestration ---
+
+    def _get_studio_service(self) -> StudioLifecycleService:
+        """Lazily resolve and cache the StudioLifecycleService instance."""
+        if self._studio_service is not None:
+            return self._studio_service
+        container: ContainerProtocol | None = self.container
+        if container is None and _default_container_factory is not None:
+            container = _default_container_factory()
+        factory = (
+            getattr(container, "create_studio_service", None) if container is not None else None
+        )
+        if callable(factory):
+            self._studio_service = cast(StudioLifecycleService, factory())
+        else:
+            self._studio_service = StudioLifecycleService(controller=StudioProcessService())
+        return self._studio_service
+
+    def get_recent_studio_executables(self) -> list[str]:
+        """Fetch list of recently selected Studio executable paths."""
+        return self._prefs.get_recent_studio_executables()
+
+    def get_active_studio_executable(self) -> str | None:
+        """Fetch currently selected custom Studio executable path, if any."""
+        return self._prefs.get_active_studio_executable()
+
+    def set_active_studio_executable(self, filepath: str | None) -> None:
+        """Persist or clear the active custom Studio executable path."""
+        self._prefs.set_active_studio_executable(filepath)
+
+    def get_studio_prefer_global_cli(self) -> bool:
+        """Return whether global PyPI CLI launch mode is preferred."""
+        return self._prefs.get_studio_prefer_global_cli()
+
+    def set_studio_prefer_global_cli(self, prefer_global: bool) -> None:
+        """Persist whether global PyPI CLI launch mode is preferred."""
+        self._prefs.set_studio_prefer_global_cli(prefer_global)
+
+    def get_studio_state(self) -> StudioStateSnapshot:
+        """Return the current Analytics Studio lifecycle state."""
+        return self._get_studio_service().get_state()
+
+    def start_studio(
+        self,
+        settings_path: str,
+        rules_path: str,
+        *,
+        open_browser: bool = True,
+    ) -> StudioStateSnapshot:
+        """Validate active profile and launch Analytics Studio server mode."""
+        return self._get_studio_service().start(
+            settings_path,
+            rules_path,
+            open_browser=open_browser,
+            configured_executable=self.get_active_studio_executable(),
+            prefer_global_cli=self.get_studio_prefer_global_cli(),
+        )
+
+    def stop_studio(self) -> StudioStateSnapshot:
+        """Gracefully stop the owned Analytics Studio child process."""
+        return self._get_studio_service().stop()
+
+    def restart_studio(
+        self,
+        settings_path: str,
+        rules_path: str,
+        *,
+        open_browser: bool = True,
+    ) -> StudioStateSnapshot:
+        """Stop and relaunch Analytics Studio with the active profile."""
+        return self._get_studio_service().restart(
+            settings_path,
+            rules_path,
+            open_browser=open_browser,
+            configured_executable=self.get_active_studio_executable(),
+            prefer_global_cli=self.get_studio_prefer_global_cli(),
+        )
+
+    def open_studio(self) -> bool:
+        """Open the validated Analytics Studio URL in the default browser."""
+        return self._get_studio_service().open_browser()
+
+    def drain_studio_logs(self, max_items: int = 200) -> list[StudioLogLine]:
+        """Drain buffered stdout/stderr lines from the Studio child process."""
+        return self._get_studio_service().drain_logs(max_items=max_items)
+
+    def notify_studio_profile_changed(
+        self, settings_path: str, rules_path: str
+    ) -> StudioStateSnapshot:
+        """Notify Studio lifecycle service that Core's active profile changed."""
+        return self._get_studio_service().notify_profile_changed(settings_path, rules_path)
+
+    def shutdown_studio(self) -> None:
+        """Terminate any owned Analytics Studio child process on Core shutdown."""
+        if self._studio_service is not None:
+            self._studio_service.shutdown()
 
     @staticmethod
     def _create_malformed_event_row(raw_text: str, line_no: int, error_msg: str) -> dict[str, Any]:
