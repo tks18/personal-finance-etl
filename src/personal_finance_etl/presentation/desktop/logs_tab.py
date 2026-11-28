@@ -188,13 +188,14 @@ class LogsTab(ctk.CTkFrame):  # type: ignore[misc]  # pylint: disable=too-many-i
         specs = [
             ("narrative", "💬  Live Narrative"),
             ("forensic", "🔬  Forensic JSONL"),
+            ("studio", "📊  Analytics Studio Process"),
         ]
 
         for sub_id, label in specs:
             btn = ctk.CTkButton(
                 switcher_frame,
                 text=label,
-                width=150,
+                width=175 if sub_id == "studio" else 150,
                 height=28,
                 font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
                 fg_color=Color.ACCENT if sub_id == self.active_subtab else "transparent",
@@ -229,10 +230,22 @@ class LogsTab(ctk.CTkFrame):  # type: ignore[misc]  # pylint: disable=too-many-i
 
         if sub_id == "narrative":
             self.forensic_frame.grid_remove()
+            self.studio_logs_frame.grid_remove()
             self.narrative_frame.grid(row=0, column=0, sticky="nsew")
+        elif sub_id == "studio":
+            self.narrative_frame.grid_remove()
+            self.forensic_frame.grid_remove()
+            self.studio_logs_frame.grid(row=0, column=0, sticky="nsew")
+            self.drain_studio_logs()
         else:
             self.narrative_frame.grid_remove()
+            self.studio_logs_frame.grid_remove()
             self.forensic_frame.grid(row=0, column=0, sticky="nsew")
+
+    def show_studio_logs(self) -> None:
+        """Switch directly to the Analytics Studio Process log view."""
+        self.switch_subtab("studio")
+        self.drain_studio_logs()
 
     # ── 2. Subviews Container ─────────────────────────────────────────────────
 
@@ -245,13 +258,22 @@ class LogsTab(ctk.CTkFrame):  # type: ignore[misc]  # pylint: disable=too-many-i
 
         self._build_narrative_view()
         self._build_forensic_view()
+        self._build_studio_logs_view()
+        self._studio_log_poll_job: str | None = None
+        self._schedule_studio_log_poll()
 
         # Show initially active subtab
         if self.active_subtab == "forensic":
             self.narrative_frame.grid_remove()
+            self.studio_logs_frame.grid_remove()
             self.forensic_frame.grid(row=0, column=0, sticky="nsew")
+        elif self.active_subtab == "studio":
+            self.narrative_frame.grid_remove()
+            self.forensic_frame.grid_remove()
+            self.studio_logs_frame.grid(row=0, column=0, sticky="nsew")
         else:
             self.forensic_frame.grid_remove()
+            self.studio_logs_frame.grid_remove()
             self.narrative_frame.grid(row=0, column=0, sticky="nsew")
 
     # ── 3. Live Narrative Terminal ────────────────────────────────────────────
@@ -355,6 +377,115 @@ class LogsTab(ctk.CTkFrame):  # type: ignore[misc]  # pylint: disable=too-many-i
     def _copy_narrative(self) -> None:
         """Copy all text from narrative terminal to clipboard."""
         text = self.narrative_box.get("1.0", "end")
+        self.clipboard_clear()
+        self.clipboard_append(text)
+
+    # ── 3b. Analytics Studio Process Log View ─────────────────────────────────
+
+    def _build_studio_logs_view(self) -> None:
+        """Construct the bounded Analytics Studio child-process log view."""
+        self.studio_logs_frame = ctk.CTkFrame(self.content_container, fg_color=Color.BG)
+        self.studio_logs_frame.grid_columnconfigure(0, weight=1)
+        self.studio_logs_frame.grid_rowconfigure(0, weight=0)
+        self.studio_logs_frame.grid_rowconfigure(1, weight=1)
+
+        toolbar = ctk.CTkFrame(self.studio_logs_frame, fg_color="transparent", height=38)
+        toolbar.grid(row=0, column=0, sticky="ew", padx=16, pady=(10, 6))
+
+        ctk.CTkLabel(
+            toolbar,
+            text="Analytics Studio Process Output (stdout / stderr)",
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            text_color="#F8FAFC",
+        ).pack(side="left", pady=6)
+
+        ctk.CTkButton(
+            toolbar,
+            text="Clear",
+            width=70,
+            height=26,
+            font=ctk.CTkFont(family="Segoe UI", size=10, weight="bold"),
+            fg_color="#1E293B",
+            hover_color="#334155",
+            command=self._clear_studio_logs,
+        ).pack(side="right", padx=(4, 12), pady=6)
+
+        ctk.CTkButton(
+            toolbar,
+            text="Copy All",
+            width=75,
+            height=26,
+            font=ctk.CTkFont(family="Segoe UI", size=10, weight="bold"),
+            fg_color="#1E293B",
+            hover_color="#334155",
+            command=self._copy_studio_logs,
+        ).pack(side="right", padx=4, pady=6)
+
+        self.studio_logs_box = ctk.CTkTextbox(
+            self.studio_logs_frame,
+            font=ctk.CTkFont(family="Consolas", size=11),
+            fg_color=Color.LOG_BG,
+            text_color="#CBD5E1",
+            corner_radius=6,
+            border_width=1,
+            border_color="#1E293B",
+        )
+        self.studio_logs_box.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 16))
+        self.studio_logs_box.tag_config("stdout", foreground="#CBD5E1")
+        self.studio_logs_box.tag_config("stderr", foreground="#F87171")
+        self.studio_logs_box.configure(state="disabled")
+
+    def drain_studio_logs(self) -> int:
+        """Drain buffered Studio stdout/stderr lines in a single UI batch."""
+        lines = self.engine.drain_studio_logs(max_items=200)
+        if not lines:
+            return 0
+        self.studio_logs_box.configure(state="normal")
+        for entry in lines:
+            dt = entry.timestamp
+            ts_str = (
+                dt.astimezone().strftime("%H:%M:%S")
+                if dt.tzinfo is not None
+                else dt.replace(tzinfo=UTC).astimezone().strftime("%H:%M:%S")
+            )
+            prefix = "ERR" if entry.stream == "stderr" else "OUT"
+            self.studio_logs_box.insert(
+                "end", f"[{ts_str}] [{prefix}] {entry.message}\n", entry.stream
+            )
+        line_count = int(self.studio_logs_box._textbox.index("end-1c").split(".", maxsplit=1)[0])
+        if line_count > 5000:
+            self.studio_logs_box._textbox.delete("1.0", f"{line_count - 4500}.0")
+        self.studio_logs_box.see("end")
+        self.studio_logs_box.configure(state="disabled")
+        return len(lines)
+
+    def _schedule_studio_log_poll(self) -> None:
+        """Schedule periodic batched Studio log draining (never per-line)."""
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return
+
+        def _poll() -> None:
+            self._studio_log_poll_job = None
+            if not self.winfo_exists():
+                return
+            self.drain_studio_logs()
+            self._schedule_studio_log_poll()
+
+        try:
+            if self.winfo_exists():
+                self._studio_log_poll_job = self.after(150, _poll)
+        except Exception:  # pylint: disable=broad-exception-caught
+            self._studio_log_poll_job = None
+
+    def _clear_studio_logs(self) -> None:
+        """Clear Studio process log terminal contents."""
+        self.studio_logs_box.configure(state="normal")
+        self.studio_logs_box.delete("1.0", "end")
+        self.studio_logs_box.configure(state="disabled")
+
+    def _copy_studio_logs(self) -> None:
+        """Copy all text from Studio process log terminal to clipboard."""
+        text = self.studio_logs_box.get("1.0", "end")
         self.clipboard_clear()
         self.clipboard_append(text)
 

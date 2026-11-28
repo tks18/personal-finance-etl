@@ -88,6 +88,9 @@ class DesktopApp(ctk.CTk):  # type: ignore[misc]
         self._setup_shortcuts()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
+        self.app_state.subscribe_config(self._on_studio_profile_changed)
+        self.app_state.subscribe_rules(self._on_studio_profile_changed)
+
         # Restore presentation preferences
         self._restore_presentation_preferences(ui_prefs)
 
@@ -186,6 +189,7 @@ class DesktopApp(ctk.CTk):  # type: ignore[misc]
             self.content_container,
             engine=self.engine,
             app_state=self.app_state,
+            on_show_studio_logs=self.show_studio_logs,
         )
         self._config_tab: ConfigurationTab | None = None
         self._logs_tab: LogsTab | None = None
@@ -241,6 +245,19 @@ class DesktopApp(ctk.CTk):  # type: ignore[misc]
             )
         return self._system_tab
 
+    def show_studio_logs(self) -> None:
+        """Switch to the Forensic Logs tab and select Analytics Studio Process logs."""
+        self.switch_tab("logs")
+        self.logs_tab.show_studio_logs()
+
+    def _on_studio_profile_changed(self, _path: str, _source: object) -> None:
+        """Notify Studio lifecycle service when Core's active profile changes."""
+        snap = self.engine.notify_studio_profile_changed(
+            self.app_state.active_config_path,
+            self.app_state.active_rules_path,
+        )
+        self.run_tab.apply_studio_state(snap)
+
     @property
     def settings_tab(self) -> SettingsTab:
         """Backward-compatible reference to settings editor."""
@@ -292,6 +309,7 @@ class DesktopApp(ctk.CTk):  # type: ignore[misc]
         if normalized_id == "run":
             self.run_tab.grid(row=0, column=0, sticky="nsew")
             self.run_tab.ensure_config_loaded(self.app_state.active_config_path)
+            self.run_tab.refresh_studio_status()
         elif normalized_id == "config":
             tab = self.config_tab
             tab.grid(row=0, column=0, sticky="nsew")
@@ -422,6 +440,11 @@ class DesktopApp(ctk.CTk):  # type: ignore[misc]
             if self._logs_tab is not None:
                 prefs["forensic_filters"] = self._logs_tab.get_filter_preferences()
             self.engine.save_ui_preferences(prefs)
+        except Exception:
+            pass
+
+        try:
+            self.engine.shutdown_studio()
         except Exception:
             pass
 

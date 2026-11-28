@@ -1,3 +1,4 @@
+# pylint: disable=too-many-lines
 """Configuration field editor widgets mapping Pydantic schema to CustomTkinter.
 
 Owns
@@ -24,6 +25,7 @@ from typing import Any, cast
 import customtkinter as ctk  # type: ignore[import-untyped]
 from pydantic.fields import FieldInfo
 
+from personal_finance_etl.infrastructure.filesystem.paths import resource_path
 from personal_finance_etl.presentation.desktop.theme import Color
 
 __all__ = [
@@ -1190,6 +1192,14 @@ class ListEditorModal(ctk.CTkToplevel):  # type: ignore[misc]
         self.geometry("560x580")
         self.minsize(460, 440)
         self.configure(fg_color=Color.BG)
+
+        icon_path = resource_path("presentation/assets/logo.ico")
+        if os.path.exists(icon_path):
+            try:
+                self.iconbitmap(icon_path)
+                self.after(200, lambda: self.iconbitmap(icon_path))
+            except Exception:
+                pass
 
         try:
             self.transient(parent.winfo_toplevel())

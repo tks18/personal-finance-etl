@@ -23,6 +23,7 @@ __all__ = [
     "ControlPlaneInspection",
     "OperatorInspector",
     "StorageInspection",
+    "StudioHealth",
     "WarehouseHealth",
     "WarehouseInventory",
 ]
@@ -84,6 +85,16 @@ class WarehouseInventory:
     warehouse_schemas: list[str]
 
 
+@dataclass(frozen=True)
+class StudioHealth:
+    """Diagnostic health state of PFETL Analytics Studio availability."""
+
+    available: bool
+    source: str | None
+    command_preview: str | None
+    error_message: str | None = None
+
+
 @runtime_checkable
 class OperatorInspector(Protocol):
     """Protocol defining strictly read-only inspection operations."""
@@ -120,4 +131,8 @@ class OperatorInspector(Protocol):
 
     def probe_market_data_provider(self, timeout: float = 2.5) -> bool:
         """Probe external market data provider connectivity without throwing."""
+        ...
+
+    def check_studio_health(self) -> StudioHealth:
+        """Check whether PFETL Analytics Studio is resolved and launchable."""
         ...

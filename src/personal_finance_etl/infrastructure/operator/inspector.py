@@ -28,10 +28,12 @@ from personal_finance_etl.contracts.operator import (
     ControlPlaneHealth,
     ControlPlaneInspection,
     StorageInspection,
+    StudioHealth,
     WarehouseHealth,
     WarehouseInventory,
 )
 from personal_finance_etl.infrastructure.preferences import PreferencesManager
+from personal_finance_etl.infrastructure.studio import resolve_studio_executable
 from personal_finance_etl.infrastructure.warehouse.contracts import (
     BRONZE_CONTRACT_REGISTRY,
     DATA_CONTRACT_REGISTRY,
@@ -292,3 +294,32 @@ class LocalOperatorInspector:
                 continue
 
         return False
+
+    def check_studio_health(self) -> StudioHealth:
+        """Check whether PFETL Analytics Studio is resolved and launchable."""
+        try:
+            configured = self._prefs.get_active_studio_executable()
+            prefer_global = self._prefs.get_studio_prefer_global_cli()
+            cmd = resolve_studio_executable(
+                configured_path=configured,
+                prefer_global_cli=prefer_global,
+            )
+            if cmd is None:
+                return StudioHealth(
+                    available=False,
+                    source=None,
+                    command_preview=None,
+                    error_message="Analytics Studio executable or CLI not found.",
+                )
+            return StudioHealth(
+                available=True,
+                source=cmd.source,
+                command_preview=" ".join(cmd.argv_prefix),
+            )
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            return StudioHealth(
+                available=False,
+                source=None,
+                command_preview=None,
+                error_message=str(exc),
+            )

@@ -160,3 +160,58 @@ class PreferencesManager:
         merged.update(preferences)
         data["ui_preferences"] = merged
         self._write_data(data)
+
+    def add_recent_studio_executable(self, filepath: str) -> None:
+        """Add a Studio executable path to the recent list and set it active."""
+        recents = self.get_recent_studio_executables()
+        if filepath in recents:
+            recents.remove(filepath)
+        recents.insert(0, filepath)
+        recents = recents[:10]
+
+        data = self._read_data()
+        data["recent_studio_executables"] = recents
+        data["active_studio_executable"] = filepath
+        self._write_data(data)
+
+    def get_recent_studio_executables(self) -> list[str]:
+        """Return recent Studio executable paths that exist on disk."""
+        data = self._read_data()
+        raw = data.get("recent_studio_executables", [])
+        if not isinstance(raw, list):
+            return []
+        items = cast(list[object], raw)
+        return [str(p) for p in items if isinstance(p, str) and os.path.isfile(p)]
+
+    def get_active_studio_executable(self) -> str | None:
+        """Return the currently selected Studio executable path, if any and existing."""
+        data = self._read_data()
+        val = data.get("active_studio_executable")
+        if isinstance(val, str) and val and os.path.isfile(val):
+            return val
+        return None
+
+    def set_active_studio_executable(self, filepath: str | None) -> None:
+        """Persist or clear the active custom Studio executable path."""
+        data = self._read_data()
+        if filepath:
+            data["active_studio_executable"] = filepath
+            recents = self.get_recent_studio_executables()
+            if filepath in recents:
+                recents.remove(filepath)
+            recents.insert(0, filepath)
+            data["recent_studio_executables"] = recents[:10]
+        else:
+            data.pop("active_studio_executable", None)
+        self._write_data(data)
+
+    def get_studio_prefer_global_cli(self) -> bool:
+        """Return whether the user prefers launching Studio via global CLI."""
+        data = self._read_data()
+        return bool(data.get("studio_prefer_global_cli", False))
+
+    def set_studio_prefer_global_cli(self, prefer_global: bool) -> None:
+        """Persist whether to prefer launching Studio via global CLI."""
+        data = self._read_data()
+        data["studio_prefer_global_cli"] = bool(prefer_global)
+        self._write_data(data)

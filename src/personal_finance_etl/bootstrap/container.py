@@ -21,15 +21,18 @@ from typing import cast
 from personal_finance_etl.application.facade import PersonalFinanceEngine
 from personal_finance_etl.application.operator import OperatorService
 from personal_finance_etl.application.pipeline.orchestrator import ETLOrchestrator
+from personal_finance_etl.application.studio import StudioLifecycleService
 from personal_finance_etl.config.financial_rules import FinancialRules
 from personal_finance_etl.config.settings import Settings
 from personal_finance_etl.contracts.event_transport import EventQueue
 from personal_finance_etl.contracts.observability import ObservabilityEvent
 from personal_finance_etl.contracts.operator import OperatorInspector
+from personal_finance_etl.contracts.studio import StudioProcessController
 from personal_finance_etl.infrastructure.control_plane.facade import ControlPlane
 from personal_finance_etl.infrastructure.operator import LocalOperatorInspector
 from personal_finance_etl.infrastructure.preferences import PreferencesManager
 from personal_finance_etl.infrastructure.recovery.backup import SystemBackupManager
+from personal_finance_etl.infrastructure.studio import StudioProcessService
 from personal_finance_etl.infrastructure.warehouse.connection import DuckDBManager
 
 __all__ = ["ServiceContainer"]
@@ -131,6 +134,18 @@ class ServiceContainer:
             config_path=config_path,
             rules_path=rules_path,
         )
+
+    def create_studio_controller(self) -> StudioProcessController:
+        """Instantiate a StudioProcessService for managing Analytics Studio."""
+        return StudioProcessService()
+
+    def create_studio_service(
+        self,
+        controller: StudioProcessController | None = None,
+    ) -> StudioLifecycleService:
+        """Assemble a StudioLifecycleService wired with a StudioProcessController."""
+        active_controller = controller or self.create_studio_controller()
+        return StudioLifecycleService(controller=active_controller)
 
     def create_engine(self) -> PersonalFinanceEngine:
         """Assemble a PersonalFinanceEngine application façade bound to this container."""
