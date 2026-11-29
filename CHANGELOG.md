@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [12.2.1](https://github.com/tks18/personal-finance-etl/compare/12.2.0...12.2.1) (2026-11-29)
+
+
+### Build System 🏗
+
+* **packaging:** set console=False and guard stdio in launcher ([ee57304](https://github.com/tks18/personal-finance-etl/commit/ee57304c9a23ce8239091b58d0975224c3b4989d))
+
+
+### Features 🔥
+
+* **tax:** add consolidated indicative tax liability columns ([4807dd8](https://github.com/tks18/personal-finance-etl/commit/4807dd81e32e8e4b38b130c7bede3999231a0ce9))
+
 ## [12.2.0](https://github.com/tks18/personal-finance-etl/compare/12.1.5...12.2.0) (2026-11-28)
 
 
