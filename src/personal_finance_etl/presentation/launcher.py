@@ -19,6 +19,8 @@ from __future__ import annotations
 import argparse
 import importlib.metadata
 import multiprocessing
+import os
+import sys
 
 from personal_finance_etl.presentation.cli.app import main_cli
 from personal_finance_etl.presentation.desktop.app import DesktopApp
@@ -104,9 +106,19 @@ def build_argument_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _ensure_stdio_streams() -> None:
+    """Ensure sys.stdout and sys.stderr are writable in windowed (console=False) builds."""
+    # pylint: disable=consider-using-with
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
+
 def main() -> None:
     """Canonical entrypoint function for pfetl executable."""
     multiprocessing.freeze_support()
+    _ensure_stdio_streams()
 
     parser = build_argument_parser()
     args = parser.parse_args()
