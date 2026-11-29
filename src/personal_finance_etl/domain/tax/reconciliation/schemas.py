@@ -48,6 +48,9 @@ TAX_YEAR_SUMMARY_SCHEMA = pl.Schema(
         "Indicative_Unrealized_Tax_Liability": pl.Float64,
         "Indicative_Harvestable_Tax_Savings": pl.Float64,
         "Indicative_Net_Tax_Exposure": pl.Float64,
+        "Total_Indicative_Tax_Liability": pl.Float64,
+        "Indicative_Net_Tax_Payable": pl.Float64,
+        "Total_Tax_Estimate_Complete": pl.Boolean,
     }
 )
 
@@ -86,6 +89,9 @@ TAX_RECONCILIATION_SCHEMA = pl.Schema(
         "Ledger_Tax_Estimate_Count": pl.Int64,
         "Ledger_Tax_Estimate_Missing_Count": pl.Int64,
         "Estimated_Ledger_Tax_Complete": pl.Boolean,
+        "Total_Indicative_Tax_Liability": pl.Float64,
+        "Indicative_Net_Tax_Payable": pl.Float64,
+        "Total_Tax_Estimate_Complete": pl.Boolean,
         "Tax_Credit_Amount": pl.Float64,
         "Tax_Event_Amount": pl.Float64,
         "Investment_Source_Difference_INR": pl.Float64,
@@ -164,6 +170,50 @@ def build_fy_agg_expressions() -> list[pl.Expr]:
     ]
 
 
+def _build_consolidated_tax_columns(
+    *,
+    inv_sum_col: str,
+    inv_cnt_col: str,
+    inv_missing_col: str,
+    ledger_sum_col: str,
+    ledger_cnt_col: str,
+    ledger_missing_col: str,
+    credit_col: str,
+    credit_exists_expr: pl.Expr,
+) -> list[pl.Expr]:
+    """Build consolidated indicative tax liability, net payable, and completeness columns."""
+    has_inv_est = pl.col(inv_cnt_col) > 0
+    has_ledger_est = pl.col(ledger_cnt_col) > 0
+    has_any_est = has_inv_est | has_ledger_est
+
+    inv_part = pl.when(has_inv_est).then(pl.col(inv_sum_col)).otherwise(0.0)
+    ledger_part = pl.when(has_ledger_est).then(pl.col(ledger_sum_col)).otherwise(0.0)
+    total_liability = inv_part + ledger_part
+
+    total_events = (
+        pl.col(inv_cnt_col)
+        + pl.col(inv_missing_col)
+        + pl.col(ledger_cnt_col)
+        + pl.col(ledger_missing_col)
+    )
+    all_complete = (pl.col(inv_missing_col) == 0) & (pl.col(ledger_missing_col) == 0) & has_any_est
+
+    return [
+        pl.when(has_any_est)
+        .then(total_liability)
+        .otherwise(pl.lit(None, dtype=pl.Float64))
+        .alias("Total_Indicative_Tax_Liability"),
+        pl.when(has_any_est | credit_exists_expr)
+        .then(total_liability + pl.col(credit_col).fill_null(0.0))
+        .otherwise(pl.lit(None, dtype=pl.Float64))
+        .alias("Indicative_Net_Tax_Payable"),
+        pl.when(total_events > 0)
+        .then(all_complete)
+        .otherwise(pl.lit(None, dtype=pl.Boolean))
+        .alias("Total_Tax_Estimate_Complete"),
+    ]
+
+
 def build_fy_completeness_columns() -> list[pl.Expr]:
     """Derive explicit completeness and total estimated tax flags by FY."""
     return [
@@ -206,6 +256,16 @@ def build_fy_completeness_columns() -> list[pl.Expr]:
         .then(pl.col("_Investment_Tax_Sum"))
         .otherwise(0.0)
         .alias("Indicative_Net_Tax_Exposure"),
+        *_build_consolidated_tax_columns(
+            inv_sum_col="_Investment_Tax_Sum",
+            inv_cnt_col="Investment_Tax_Estimate_Count",
+            inv_missing_col="Investment_Tax_Estimate_Missing_Count",
+            ledger_sum_col="_Ledger_Tax_Sum",
+            ledger_cnt_col="Ledger_Tax_Estimate_Count",
+            ledger_missing_col="Ledger_Tax_Estimate_Missing_Count",
+            credit_col="Total_Tax_Credits",
+            credit_exists_expr=pl.col("Total_Tax_Credits").fill_null(0.0) != 0.0,
+        ),
     ]
 
 
@@ -330,4 +390,14 @@ def build_recon_completeness_columns() -> list[pl.Expr]:
             pl.col("Ledger_Tax_Event_Amount").fill_null(0.0)
             + pl.col("Quant_Realized_Gain_Loss").fill_null(0.0)
         ).alias("Tax_Event_Amount"),
+        *_build_consolidated_tax_columns(
+            inv_sum_col="_Investment_Tax_Sum",
+            inv_cnt_col="Estimated_Tax_Event_Count",
+            inv_missing_col="Estimated_Tax_Missing_Count",
+            ledger_sum_col="_Ledger_Tax_Sum",
+            ledger_cnt_col="Ledger_Tax_Estimate_Count",
+            ledger_missing_col="Ledger_Tax_Estimate_Missing_Count",
+            credit_col="Tax_Credit_Amount",
+            credit_exists_expr=pl.col("Tax_Credit_Event_Count") > 0,
+        ),
     ]
