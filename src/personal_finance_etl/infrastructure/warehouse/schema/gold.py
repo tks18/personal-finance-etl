@@ -35,7 +35,10 @@ CREATE TABLE IF NOT EXISTS gold.tax_financial_year_summary (
     -- Indicative Tax Exposure Summary
     Indicative_Unrealized_Tax_Liability DOUBLE,
     Indicative_Harvestable_Tax_Savings DOUBLE,
-    Indicative_Net_Tax_Exposure DOUBLE
+    Indicative_Net_Tax_Exposure DOUBLE,
+    Total_Indicative_Tax_Liability DOUBLE,
+    Indicative_Net_Tax_Payable DOUBLE,
+    Total_Tax_Estimate_Complete BOOLEAN
 );
 
 CREATE TABLE IF NOT EXISTS gold.tax_income_breakdown (
@@ -70,6 +73,9 @@ CREATE TABLE IF NOT EXISTS gold.tax_reconciliation (
     Ledger_Tax_Estimate_Count BIGINT,
     Ledger_Tax_Estimate_Missing_Count BIGINT,
     Estimated_Ledger_Tax_Complete BOOLEAN,
+    Total_Indicative_Tax_Liability DOUBLE,
+    Indicative_Net_Tax_Payable DOUBLE,
+    Total_Tax_Estimate_Complete BOOLEAN,
     Tax_Credit_Amount DOUBLE,
     Tax_Event_Amount DOUBLE,
     Investment_Source_Difference_INR DOUBLE,
@@ -816,4 +822,10 @@ ALTER TABLE gold.tax_reconciliation ADD COLUMN IF NOT EXISTS Estimated_Ledger_Ta
 ALTER TABLE gold.tax_reconciliation ADD COLUMN IF NOT EXISTS Ledger_Tax_Estimate_Count BIGINT;
 ALTER TABLE gold.tax_reconciliation ADD COLUMN IF NOT EXISTS Ledger_Tax_Estimate_Missing_Count BIGINT;
 ALTER TABLE gold.tax_reconciliation ADD COLUMN IF NOT EXISTS Estimated_Ledger_Tax_Complete BOOLEAN;
+ALTER TABLE gold.tax_financial_year_summary ADD COLUMN IF NOT EXISTS Total_Indicative_Tax_Liability DOUBLE;
+ALTER TABLE gold.tax_financial_year_summary ADD COLUMN IF NOT EXISTS Indicative_Net_Tax_Payable DOUBLE;
+ALTER TABLE gold.tax_financial_year_summary ADD COLUMN IF NOT EXISTS Total_Tax_Estimate_Complete BOOLEAN;
+ALTER TABLE gold.tax_reconciliation ADD COLUMN IF NOT EXISTS Total_Indicative_Tax_Liability DOUBLE;
+ALTER TABLE gold.tax_reconciliation ADD COLUMN IF NOT EXISTS Indicative_Net_Tax_Payable DOUBLE;
+ALTER TABLE gold.tax_reconciliation ADD COLUMN IF NOT EXISTS Total_Tax_Estimate_Complete BOOLEAN;
 """

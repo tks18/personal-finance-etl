@@ -20,6 +20,7 @@ import pytest
 from personal_finance_etl.config.financial_rules import FinancialRules
 from personal_finance_etl.domain.market.fx import FXRateProvider
 from personal_finance_etl.domain.tax import TaxClassifier, TaxEstimator
+from personal_finance_etl.domain.tax.reconciliation import TaxGoldFormatter
 
 
 def test_fx_conversion_and_pnl_decomposition() -> None:
@@ -127,3 +128,42 @@ def test_tax_classification_and_rates(mock_rules: FinancialRules) -> None:
     assert TaxEstimator.clean_applied_rate(-0.5) is None
     assert TaxEstimator.clean_estimated_tax(-100.0) is None
     assert TaxEstimator.clean_estimated_tax(500.0) == 500.0
+
+
+def test_tax_gold_consolidated_indicative_columns() -> None:
+    """Verify Total_Indicative_Tax_Liability, Indicative_Net_Tax_Payable, and completeness."""
+    lf_events = pl.DataFrame(
+        {
+            "FY": ["2024-25", "2024-25", "2024-25"],
+            "Income_Head": ["Salary", "Capital_Gains", "Tax_Credits"],
+            "Tax_Sub_Head": ["Salary_Income", "Equity_Listed_LTCG", "TDS_Salary"],
+            "Source_Type": ["LEDGER", "QUANT", "TAX_CREDIT"],
+            "Amount_INR": [100000.0, 200000.0, -12000.0],
+            "Estimated_Tax": [30000.0, 9750.0, None],
+            "Tax_Status": ["READY", "READY", "READY"],
+        }
+    ).lazy()
+    df_income = pl.DataFrame(
+        schema={"DATE": pl.Date, "CATEGORY_ID": pl.String, "BASE_AMOUNT": pl.Float64}
+    )
+    df_subcat = pl.DataFrame(
+        schema={"UID": pl.String, "Tax_Sub_Head": pl.String, "Taxability": pl.String}
+    )
+
+    formatter = TaxGoldFormatter(lf_events=lf_events, df_income=df_income, df_subcategory=df_subcat)
+    fy_df = formatter.format_tax_year_summary().collect()
+    assert fy_df.height == 1
+    row = fy_df.to_dicts()[0]
+    assert row["Total_Indicative_Tax_Liability"] == pytest.approx(39750.0)
+    assert row["Indicative_Net_Tax_Payable"] == pytest.approx(27750.0)
+    assert row["Total_Tax_Estimate_Complete"] is True
+
+    recon_df = formatter.format_tax_reconciliation().collect()
+    by_subhead = {r["Tax_Sub_Head"]: r for r in recon_df.to_dicts()}
+    assert by_subhead["Salary_Income"]["Total_Indicative_Tax_Liability"] == pytest.approx(30000.0)
+    assert by_subhead["Salary_Income"]["Indicative_Net_Tax_Payable"] == pytest.approx(30000.0)
+    assert by_subhead["Salary_Income"]["Total_Tax_Estimate_Complete"] is True
+    assert by_subhead["Equity_Listed_LTCG"]["Total_Indicative_Tax_Liability"] == pytest.approx(9750.0)
+    assert by_subhead["TDS_Salary"]["Total_Indicative_Tax_Liability"] is None
+    assert by_subhead["TDS_Salary"]["Indicative_Net_Tax_Payable"] == pytest.approx(-12000.0)
+    assert by_subhead["TDS_Salary"]["Total_Tax_Estimate_Complete"] is None
