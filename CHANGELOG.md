@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [12.2.2](https://github.com/tks18/personal-finance-etl/compare/12.2.1...12.2.2) (2026-11-30)
+
+
+### Docs 📃
+
+* update readme ([07460f8](https://github.com/tks18/personal-finance-etl/commit/07460f881fb1179e6f3f47be8d0a0bceae0bbb7c))
+
 ### [12.2.1](https://github.com/tks18/personal-finance-etl/compare/12.2.0...12.2.1) (2026-11-29)
 
 
