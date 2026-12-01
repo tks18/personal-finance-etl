@@ -1,0 +1,27 @@
+# Plan Manifest
+
+- `01-bootstrap-the-kotlin-multiplatform-repository.md`
+- `02-application-architecture-and-kotlin-foundations.md`
+- `03-sqlite-sqldelight-and-platform-bootstrap-gate.md`
+- `04-accounts-account-groups-currencies-and-opening-balances.md`
+- `05-income-and-expense-transactions.md`
+- `06-paired-transfers-and-transfer-fees.md`
+- `07-categories-subcategories-and-tags.md`
+- `08-credit-cards-and-settlement.md`
+- `09-installments.md`
+- `10-budgets-and-household-period-semantics.md`
+- `11-search-filters-and-transaction-templates.md`
+- `12-calendar-summary-and-core-household-analytics.md`
+- `13-retained-evidence-store.md`
+- `14-evidence-ux-and-transaction-integration.md`
+- `15-automation-engine.md`
+- `16-account-workspaces-and-account-analytics.md`
+- `17-android-product-shell-and-ux-completion.md`
+- `18-android-security-and-privacy.md`
+- `19-coordinated-snapshot-integrity-and-restore.md`
+- `20-google-drive-automatic-publication-and-backup.md`
+- `21-windows-read-only-companion.md`
+- `22-money-manager-mmbak-migration.md`
+- `23-financial-reconciliation-and-money-manager-parity-certification.md`
+- `24-pfetl-core-integration-and-production-cutover.md`
+- `README.md`
