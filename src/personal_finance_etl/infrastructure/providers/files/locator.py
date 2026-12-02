@@ -14,10 +14,8 @@ Does not own
 
 from __future__ import annotations
 
-import glob
-import os
-
 from personal_finance_etl.config.settings import StatementPatternsSettings
+from personal_finance_etl.infrastructure.filesystem.discovery import discover_files
 from personal_finance_etl.infrastructure.observability.diagnostics import (
     get_observability_diagnostics,
 )
@@ -105,8 +103,7 @@ def categorize_statement_files(
         Dictionary mapping category names to lists of normalized filepaths.
     """
     active_patterns = patterns or StatementPatternsSettings()
-    all_files = glob.glob(os.path.join(folder_path, "**", "*.*"), recursive=True)
-    all_files = [f.replace("\\", "/") for f in all_files if not os.path.basename(f).startswith("~")]
+    all_files = discover_files(folder_path, recursive=True)
     diagnostics.debug(f"Scanning directory: {folder_path} - Found {len(all_files)} total blobs.")
 
     categories: dict[str, list[str]] = {

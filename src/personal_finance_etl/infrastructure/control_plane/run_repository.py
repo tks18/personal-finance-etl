@@ -34,6 +34,7 @@ from personal_finance_etl.contracts.extraction import ExtractionProviderRequest
 from personal_finance_etl.contracts.lifecycle import (
     CommitState,
     FailureDomain,
+    RunKind,
     SyncSummaryRecord,
     classify_failure_domain,
 )
@@ -65,13 +66,13 @@ SQL_INSERT_RULES_SNAPSHOT = (
 
 SQL_INSERT_RUN = """
 INSERT INTO cp_runs (
-    run_id, started_at, status, commit_state, application_version, schema_version,
+    run_id, started_at, status, commit_state, run_kind, application_version, schema_version,
     settings_snapshot_id, rules_snapshot_id
-) VALUES (?, ?, 'STARTED', 'STARTED', ?, ?, ?, ?)
+) VALUES (?, ?, 'STARTED', ?, ?, ?, ?, ?, ?)
 """
 
 SQL_SELECT_RUN_METADATA = (
-    "SELECT settings_snapshot_id, rules_snapshot_id FROM cp_runs WHERE run_id = ?"
+    "SELECT settings_snapshot_id, rules_snapshot_id, run_kind FROM cp_runs WHERE run_id = ?"
 )
 
 SQL_UPDATE_RUN_STATUS = "UPDATE cp_runs SET status = ? WHERE run_id = ?"
@@ -134,9 +135,7 @@ SQL_UPDATE_RECOVERY_CONVERGED = (
     "WHERE run_id = ? AND UPPER(status) = 'RECOVERY_REQUIRED'"
 )
 
-SQL_SELECT_STALE_RUNS = (
-    "SELECT run_id, status FROM cp_runs WHERE UPPER(status) IN ('STARTED', 'RUNNING', 'COMMITTING')"
-)
+SQL_SELECT_STALE_RUNS = "SELECT run_id, status, run_kind FROM cp_runs WHERE UPPER(status) IN ('STARTED', 'RUNNING', 'COMMITTING')"
 
 SQL_UPDATE_STALE_RUN = (
     "UPDATE cp_runs SET status = ?, commit_state = ?, finished_at = ? "
@@ -248,7 +247,12 @@ class RunRepository:
         except importlib.metadata.PackageNotFoundError:
             return "v-unknown"
 
-    def start_run(self, cfg_json: str | None = None, rules_json: str | None = None) -> str:
+    def start_run(
+        self,
+        cfg_json: str | None = None,
+        rules_json: str | None = None,
+        run_kind: RunKind = RunKind.ANALYTICAL,
+    ) -> str:
         """Initialize a new pipeline execution run record and snapshot configs.
 
         Parameters
@@ -257,6 +261,8 @@ class RunRepository:
             Serialized settings snapshot payload.
         rules_json : str, optional
             Serialized financial rules snapshot payload.
+        run_kind : RunKind, default=RunKind.ANALYTICAL
+            Execution kind for the Control Plane run.
 
         Returns
         -------
@@ -284,11 +290,18 @@ class RunRepository:
                     SQL_INSERT_RULES_SNAPSHOT,
                     (rules_id, digest_rules, canonical_rules, now),
                 )
+            initial_commit_state = (
+                CommitState.NOT_APPLICABLE.value
+                if run_kind == RunKind.VAULT
+                else CommitState.STARTED.value
+            )
             self.db.conn.execute(
                 SQL_INSERT_RUN,
                 (
                     run_id,
                     now,
+                    initial_commit_state,
+                    run_kind.value,
                     self._application_version(),
                     f"v{self.db.SCHEMA_VERSION}",
                     settings_id,
@@ -683,20 +696,27 @@ class RunRepository:
         recovered = 0
         with self.db.atomic():
             stale_runs = self.db.conn.execute(SQL_SELECT_STALE_RUNS).fetchall()
-            for run_id, status in stale_runs:
+            for run_id, status, run_kind in stale_runs:
+                is_analytical = (
+                    str(run_kind or RunKind.ANALYTICAL.value).upper() == RunKind.ANALYTICAL.value
+                )
                 is_committing = str(status).upper() == "COMMITTING"
-                new_status = "RECOVERY_REQUIRED" if is_committing else "FAILED"
-                new_commit_state = (
-                    CommitState.RECOVERY_REQUIRED.value
-                    if is_committing
-                    else CommitState.ROLLED_BACK.value
-                )
-                error_type = "CROSS_STORE_DIVERGENCE" if is_committing else "InterruptedRunError"
-                error_message = (
-                    "Run crashed while COMMITTING; cross-store commit state uncertain, recovery required."
-                    if is_committing
-                    else f"Run was left in {status} state and recovered as FAILED on startup."
-                )
+                if is_analytical and is_committing:
+                    new_status = "RECOVERY_REQUIRED"
+                    new_commit_state = CommitState.RECOVERY_REQUIRED.value
+                    error_type = "CROSS_STORE_DIVERGENCE"
+                    error_message = "Run crashed while COMMITTING; cross-store commit state uncertain, recovery required."
+                else:
+                    new_status = "FAILED"
+                    new_commit_state = (
+                        CommitState.ROLLED_BACK.value
+                        if is_analytical
+                        else CommitState.NOT_APPLICABLE.value
+                    )
+                    error_type = "InterruptedRunError"
+                    error_message = (
+                        f"Run was left in {status} state and recovered as FAILED on startup."
+                    )
 
                 cursor = self.db.conn.execute(
                     SQL_UPDATE_STALE_RUN,

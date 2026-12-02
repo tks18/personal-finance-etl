@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [12.3.0](https://github.com/tks18/personal-finance-etl/compare/12.2.2...12.3.0) (2026-12-02)
+
+
+### Docs 📃
+
+* add household app plan ([45c883e](https://github.com/tks18/personal-finance-etl/commit/45c883e8d825dd1a84d708a05ea31ee0c2fe132e))
+* add vault store plan ([4654723](https://github.com/tks18/personal-finance-etl/commit/46547233c95f1f686471838473cdc8f4e16ba6d0))
+* remove household app plan ([431fa1f](https://github.com/tks18/personal-finance-etl/commit/431fa1f12b1d64e4b721956b8c6906ee71ea9d26))
+
+
+### Features 🔥
+
+* **desktop:** add dirty tracking, validation, and shortcuts ([b7d3202](https://github.com/tks18/personal-finance-etl/commit/b7d3202b14a496f0e307ab5259a19e7947008928))
+* **vault:** add document repository, facade wiring, and tests ([4995011](https://github.com/tks18/personal-finance-etl/commit/49950119892634fc9768efbd11f67195ea43683f))
+* **vault:** add settings, discovery, and identity/period helpers ([8d871ab](https://github.com/tks18/personal-finance-etl/commit/8d871ab693761b705782bb1c2c500dc17e740e88))
+* **vault:** migrate control plane schema to v4 and add run kind ([7ea9b49](https://github.com/tks18/personal-finance-etl/commit/7ea9b49112252ded2ee6f57fbee9953c474ed88f))
+
 ### [12.2.2](https://github.com/tks18/personal-finance-etl/compare/12.2.1...12.2.2) (2026-11-30)
 
 
