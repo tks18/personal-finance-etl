@@ -20,7 +20,6 @@ from personal_finance_etl.config.settings import (
     DocumentsSettings,
     Settings,
 )
-from personal_finance_etl.contracts.lifecycle import CommitState, RunKind
 from personal_finance_etl.infrastructure.control_plane.facade import ControlPlane
 from personal_finance_etl.infrastructure.control_plane.schema import REQUIRED_SCHEMA_COLUMNS
 from personal_finance_etl.infrastructure.filesystem.discovery import discover_files
@@ -222,7 +221,13 @@ def test_v3_to_v4_migration_preserves_rows_and_validates_schema(tmp_path: Path) 
     try:
         row = cp.db.conn.execute("SELECT run_kind FROM cp_runs WHERE run_id = 'r1'").fetchone()
         assert row is not None and row[0] == "ANALYTICAL"
-        for table in ("cp_documents", "cp_document_metadata", "cp_document_payloads"):
+        for table in (
+            "cp_vault_runs",
+            "cp_vault_run_failures",
+            "cp_documents",
+            "cp_document_metadata",
+            "cp_document_payloads",
+        ):
             cols = {str(r[1]) for r in cp.db.conn.execute(f"PRAGMA table_info({table})").fetchall()}
             assert REQUIRED_SCHEMA_COLUMNS[table].issubset(cols)
     finally:
@@ -234,7 +239,7 @@ def test_document_repository_and_stale_recovery(tmp_path: Path) -> None:
     cp.open()
     cp.db.ensure_schema()
     try:
-        run_id = cp.runs.start_run(cfg_json='{"documents": {"enabled": true}}', run_kind=RunKind.VAULT)
+        run_id = cp.documents.start_vault_run(cfg_json='{"documents": {"enabled": true}}')
         payload = b"pdf-bytes"
         pid = "sha256_payload_1"
         assert cp.documents.insert_payload_if_absent(pid, pid, len(payload), payload, "2026-01-01T00:00:00") is True
@@ -274,14 +279,13 @@ def test_document_repository_and_stale_recovery(tmp_path: Path) -> None:
             "active": ("true", "boolean"),
         }
 
-        # Stale Vault run must not enter RECOVERY_REQUIRED
-        cp.db.conn.execute("UPDATE cp_runs SET status = 'COMMITTING' WHERE run_id = ?", (run_id,))
-        cp.db.conn.commit()
-        cp.runs.recover_stale_runs()
-        st = cp.runs.get_run_status(run_id)
-        assert st is not None
-        assert st["status"] == "FAILED"
-        assert st["commit_state"] == CommitState.NOT_APPLICABLE.value
+        # Stale Vault run must recover in cp_vault_runs without touching cp_runs
+        cp.documents.recover_stale_vault_runs()
+        summary = cp.documents.get_latest_vault_run_summary()
+        assert summary is not None
+        assert summary["run_id"] == run_id
+        assert summary["outcome"] == "FAILED"
+        assert cp.db.conn.execute("SELECT COUNT(*) FROM cp_runs").fetchone()[0] == 0
     finally:
         cp.close()
 

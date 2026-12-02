@@ -14,10 +14,15 @@ Does not own
 
 from __future__ import annotations
 
-from datetime import date
+import hashlib
+import importlib.metadata
+import json
+import uuid
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
+from personal_finance_etl.contracts.lifecycle import FailureDomain
 from personal_finance_etl.infrastructure.control_plane.connection import SQLiteManager
 
 __all__ = ["DocumentRepository"]
@@ -294,3 +299,176 @@ class DocumentRepository:
             "missing_documents": int(missing),
             "source_count": int(sources),
         }
+
+    @staticmethod
+    def _application_version() -> str:
+        try:
+            return f"v{importlib.metadata.version('personal-finance-etl')}"
+        except importlib.metadata.PackageNotFoundError:
+            return "v-unknown"
+
+    def start_vault_run(self, cfg_json: str | None = None) -> str:
+        """Create a new Vault run in ``cp_vault_runs`` with an optional settings snapshot."""
+        run_id = str(uuid.uuid4())
+        now = datetime.now().isoformat(timespec="seconds")
+        settings_id: str | None = None
+        with self.db.atomic():
+            if cfg_json:
+                canonical_cfg = json.dumps(
+                    json.loads(cfg_json), sort_keys=True, separators=(",", ":")
+                )
+                digest_cfg = hashlib.sha256(canonical_cfg.encode("utf-8")).hexdigest()
+                settings_id = f"snap_set_{digest_cfg}"
+                self.db.conn.execute(
+                    """
+                    INSERT OR IGNORE INTO cp_settings_snapshots (
+                        snapshot_id, content_hash, canonical_payload, created_at
+                    ) VALUES (?, ?, ?, ?)
+                    """,
+                    (settings_id, digest_cfg, canonical_cfg, now),
+                )
+            self.db.conn.execute(
+                """
+                INSERT INTO cp_vault_runs (
+                    run_id, started_at, status, application_version, schema_version, settings_snapshot_id
+                ) VALUES (?, ?, 'STARTED', ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    now,
+                    self._application_version(),
+                    f"v{self.db.SCHEMA_VERSION}",
+                    settings_id,
+                ),
+            )
+        return run_id
+
+    def finish_vault_run(self, run_id: str, outcome: str, summary: dict[str, int]) -> None:
+        """Finalize a Vault run with terminal outcome and aggregate counts."""
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.db.atomic():
+            cursor = self.db.conn.execute(
+                """
+                UPDATE cp_vault_runs
+                SET finished_at = ?,
+                    status = ?,
+                    sources_total = ?,
+                    sources_succeeded = ?,
+                    sources_failed = ?,
+                    documents_discovered = ?,
+                    unchanged_count = ?,
+                    new_count = ?,
+                    changed_count = ?,
+                    missing_count = ?,
+                    payloads_stored = ?
+                WHERE run_id = ?
+                """,
+                (
+                    now,
+                    outcome.strip().upper(),
+                    summary.get("sources_total", 0),
+                    summary.get("sources_succeeded", 0),
+                    summary.get("sources_failed", 0),
+                    summary.get("documents_discovered", 0),
+                    summary.get("unchanged", 0),
+                    summary.get("new", 0),
+                    summary.get("changed", 0),
+                    summary.get("missing", 0),
+                    summary.get("payloads_stored", 0),
+                    run_id,
+                ),
+            )
+            if cursor.rowcount != 1:
+                raise KeyError(f"Cannot finish unknown Vault run ID: {run_id}")
+
+    def log_vault_failure(  # pylint: disable=too-many-arguments
+        self,
+        run_id: str,
+        *,
+        source_id: str | None,
+        document_id: str | None,
+        stage: str,
+        error_type: str,
+        error_message: str,
+        failure_domain: FailureDomain,
+    ) -> None:
+        """Record a bounded Vault failure in ``cp_vault_run_failures``."""
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.db.atomic():
+            self.db.conn.execute(
+                """
+                INSERT INTO cp_vault_run_failures (
+                    failure_id, run_id, source_id, document_id, stage,
+                    error_type, error_message, failure_domain, occurred_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(uuid.uuid4()),
+                    run_id,
+                    source_id,
+                    document_id,
+                    stage,
+                    error_type,
+                    error_message[:1000],
+                    failure_domain.value,
+                    now,
+                ),
+            )
+
+    def recover_stale_vault_runs(self) -> int:
+        """Mark interrupted ``STARTED`` Vault runs as ``FAILED``."""
+        now = datetime.now().isoformat(timespec="seconds")
+        recovered = 0
+        with self.db.atomic():
+            stale = self.db.conn.execute(
+                "SELECT run_id, status FROM cp_vault_runs WHERE UPPER(status) = 'STARTED'"
+            ).fetchall()
+            for run_id, status in stale:
+                cursor = self.db.conn.execute(
+                    "UPDATE cp_vault_runs SET status = 'FAILED', finished_at = ? WHERE run_id = ?",
+                    (now, run_id),
+                )
+                if cursor.rowcount == 1:
+                    self.log_vault_failure(
+                        run_id,
+                        source_id=None,
+                        document_id=None,
+                        stage="RECOVERY",
+                        error_type="InterruptedRunError",
+                        error_message=f"Vault run left in {status} state and recovered as FAILED.",
+                        failure_domain=FailureDomain.RECOVERY,
+                    )
+                    recovered += 1
+        return recovered
+
+    def get_latest_vault_run_summary(self) -> dict[str, Any] | None:
+        """Return the most recent Vault run summary without reading BLOBs."""
+        row = self.db.conn.execute(
+            """
+            SELECT run_id, started_at, finished_at, status,
+                   sources_total, sources_succeeded, sources_failed,
+                   documents_discovered, unchanged_count, new_count,
+                   changed_count, missing_count, payloads_stored
+            FROM cp_vault_runs
+            ORDER BY started_at DESC, rowid DESC
+            LIMIT 1
+            """
+        ).fetchone()
+        if row is None:
+            return None
+        keys = (
+            "run_id",
+            "started_at",
+            "finished_at",
+            "outcome",
+            "sources_total",
+            "sources_succeeded",
+            "sources_failed",
+            "documents_discovered",
+            "unchanged",
+            "new",
+            "changed",
+            "missing",
+            "payloads_stored",
+        )
+        return dict(zip(keys, row, strict=True))
