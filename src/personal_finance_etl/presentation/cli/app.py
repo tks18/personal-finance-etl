@@ -428,71 +428,12 @@ def _run_cli_pipeline_iteration(
     return _prompt_next_iteration(config_path, rules_path)
 
 
-def _handle_vault(args: argparse.Namespace) -> None:
-    """Execute nested ``pfetl vault sync`` or ``pfetl vault status`` commands."""
-    vault_cmd = getattr(args, "vault_command", None)
-    config_path = getattr(args, "config", None)
-    engine = ServiceContainer().create_engine()
-
-    if vault_cmd == "sync":
-        res = engine.sync_vault(config_path=config_path)
-        if not res.enabled:
-            console.print("[yellow]Document Vault is disabled in Settings.[/yellow]")
-            return
-        table = Table(title="Document Vault Sync Summary", show_header=True)
-        table.add_column("Metric", style="bold")
-        table.add_column("Value", justify="right")
-        table.add_row("Run ID", res.run_id or "-")
-        table.add_row("Outcome", res.outcome)
-        table.add_row(
-            "Sources (Total / OK / Failed)",
-            f"{res.sources_total} / {res.sources_succeeded} / {res.sources_failed}",
-        )
-        table.add_row("Documents Discovered", str(res.documents_discovered))
-        table.add_row(
-            "New / Changed / Unchanged / Missing",
-            f"{res.new} / {res.changed} / {res.unchanged} / {res.missing}",
-        )
-        table.add_row("Payloads Stored", str(res.payloads_stored))
-        console.print(table)
-        if res.outcome == "FAILED":
-            if res.error_message:
-                console.print(f"[bold red]Error: {res.error_message}[/bold red]")
-            sys.exit(1)
-        if res.outcome == "PARTIAL":
-            sys.exit(2)
-        return
-
-    if vault_cmd == "status":
-        st = engine.get_vault_status(config_path=config_path)
-        table = Table(title="Document Vault Status", show_header=True)
-        table.add_column("Metric", style="bold")
-        table.add_column("Value", justify="right")
-        table.add_row("Enabled", str(st.enabled))
-        table.add_row("Configured Sources", str(st.configured_sources))
-        table.add_row(
-            "Documents (Total / Active / Missing)",
-            f"{st.total_documents} / {st.active_documents} / {st.missing_documents}",
-        )
-        table.add_row("Stored Sources", str(st.stored_sources))
-        table.add_row("Last Run ID", st.last_run_id or "-")
-        table.add_row("Last Outcome", st.last_outcome or "-")
-        table.add_row("Last Finished At", st.last_finished_at or "-")
-        console.print(table)
-        return
-
-    console.print("[bold red]Error: vault requires subcommand 'sync' or 'status'.[/bold red]")
-    sys.exit(1)
-
-
 def main_cli(args: argparse.Namespace) -> None:
     """CLI execution entrypoint evaluating parsed arguments and controlling runtime loop."""
     command = getattr(args, "command", "run")
 
     if command == "status":
         _handle_status(args)
-    elif command == "vault":
-        _handle_vault(args)
     elif command == "doctor":
         _handle_doctor(args)
     elif command == "info":

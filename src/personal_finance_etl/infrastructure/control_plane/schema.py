@@ -77,7 +77,6 @@ CREATE TABLE IF NOT EXISTS cp_runs (
     finished_at TIMESTAMP,
     status TEXT,
     commit_state TEXT NOT NULL DEFAULT 'NOT_STARTED',
-    run_kind TEXT NOT NULL DEFAULT 'ANALYTICAL',
     application_version TEXT,
     schema_version TEXT,
     settings_snapshot_id TEXT,
@@ -165,89 +164,6 @@ CREATE TABLE IF NOT EXISTS cp_simulation_runs (
     FOREIGN KEY(settings_snapshot_id) REFERENCES cp_settings_snapshots(snapshot_id),
     FOREIGN KEY(rules_snapshot_id) REFERENCES cp_rules_snapshots(snapshot_id)
 );
-
-CREATE TABLE IF NOT EXISTS cp_vault_runs (
-    run_id TEXT PRIMARY KEY,
-    started_at TIMESTAMP NOT NULL,
-    finished_at TIMESTAMP,
-    status TEXT NOT NULL DEFAULT 'STARTED',
-    application_version TEXT,
-    schema_version TEXT,
-    settings_snapshot_id TEXT,
-    sources_total INTEGER NOT NULL DEFAULT 0,
-    sources_succeeded INTEGER NOT NULL DEFAULT 0,
-    sources_failed INTEGER NOT NULL DEFAULT 0,
-    documents_discovered INTEGER NOT NULL DEFAULT 0,
-    unchanged_count INTEGER NOT NULL DEFAULT 0,
-    new_count INTEGER NOT NULL DEFAULT 0,
-    changed_count INTEGER NOT NULL DEFAULT 0,
-    missing_count INTEGER NOT NULL DEFAULT 0,
-    payloads_stored INTEGER NOT NULL DEFAULT 0,
-    FOREIGN KEY(settings_snapshot_id) REFERENCES cp_settings_snapshots(snapshot_id)
-);
-
-CREATE TABLE IF NOT EXISTS cp_vault_run_failures (
-    failure_id TEXT PRIMARY KEY,
-    run_id TEXT NOT NULL,
-    source_id TEXT,
-    document_id TEXT,
-    stage TEXT NOT NULL,
-    error_type TEXT NOT NULL,
-    error_message TEXT NOT NULL,
-    failure_domain TEXT NOT NULL,
-    occurred_at TIMESTAMP NOT NULL,
-    FOREIGN KEY(run_id) REFERENCES cp_vault_runs(run_id) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS cp_document_payloads (
-    payload_id TEXT PRIMARY KEY,
-    sha256 TEXT NOT NULL UNIQUE,
-    byte_size INTEGER NOT NULL,
-    file_bytes BLOB NOT NULL,
-    created_at TIMESTAMP NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS cp_documents (
-    document_id TEXT PRIMARY KEY,
-    source_id TEXT NOT NULL,
-    category TEXT NOT NULL,
-    document_type TEXT NOT NULL,
-    file_name TEXT NOT NULL,
-    relative_path TEXT NOT NULL,
-    extension TEXT NOT NULL,
-    mime_type TEXT,
-    file_size_bytes INTEGER NOT NULL,
-    file_mtime_ns INTEGER NOT NULL,
-    sha256 TEXT NOT NULL,
-    payload_id TEXT NOT NULL,
-    document_date TEXT,
-    period_start TEXT,
-    period_end TEXT,
-    calendar_year INTEGER,
-    financial_year TEXT,
-    assessment_year TEXT,
-    status TEXT NOT NULL DEFAULT 'ACTIVE',
-    first_seen_run_id TEXT NOT NULL,
-    first_seen_at TIMESTAMP NOT NULL,
-    last_seen_run_id TEXT NOT NULL,
-    last_seen_at TIMESTAMP NOT NULL,
-    last_changed_run_id TEXT,
-    last_changed_at TIMESTAMP,
-    UNIQUE(source_id, relative_path),
-    FOREIGN KEY(payload_id) REFERENCES cp_document_payloads(payload_id),
-    FOREIGN KEY(first_seen_run_id) REFERENCES cp_vault_runs(run_id),
-    FOREIGN KEY(last_seen_run_id) REFERENCES cp_vault_runs(run_id),
-    FOREIGN KEY(last_changed_run_id) REFERENCES cp_vault_runs(run_id)
-);
-
-CREATE TABLE IF NOT EXISTS cp_document_metadata (
-    document_id TEXT NOT NULL,
-    metadata_key TEXT NOT NULL,
-    value_text TEXT NOT NULL,
-    value_type TEXT NOT NULL,
-    PRIMARY KEY(document_id, metadata_key),
-    FOREIGN KEY(document_id) REFERENCES cp_documents(document_id) ON DELETE CASCADE
-);
 """
 
 REQUIRED_SCHEMA_COLUMNS: dict[str, set[str]] = {
@@ -269,7 +185,6 @@ REQUIRED_SCHEMA_COLUMNS: dict[str, set[str]] = {
         "finished_at",
         "status",
         "commit_state",
-        "run_kind",
         "application_version",
         "schema_version",
         "settings_snapshot_id",
@@ -361,75 +276,6 @@ REQUIRED_SCHEMA_COLUMNS: dict[str, set[str]] = {
         "status",
         "result_fingerprint",
     },
-    "cp_vault_runs": {
-        "run_id",
-        "started_at",
-        "finished_at",
-        "status",
-        "application_version",
-        "schema_version",
-        "settings_snapshot_id",
-        "sources_total",
-        "sources_succeeded",
-        "sources_failed",
-        "documents_discovered",
-        "unchanged_count",
-        "new_count",
-        "changed_count",
-        "missing_count",
-        "payloads_stored",
-    },
-    "cp_vault_run_failures": {
-        "failure_id",
-        "run_id",
-        "source_id",
-        "document_id",
-        "stage",
-        "error_type",
-        "error_message",
-        "failure_domain",
-        "occurred_at",
-    },
-    "cp_document_payloads": {
-        "payload_id",
-        "sha256",
-        "byte_size",
-        "file_bytes",
-        "created_at",
-    },
-    "cp_documents": {
-        "document_id",
-        "source_id",
-        "category",
-        "document_type",
-        "file_name",
-        "relative_path",
-        "extension",
-        "mime_type",
-        "file_size_bytes",
-        "file_mtime_ns",
-        "sha256",
-        "payload_id",
-        "document_date",
-        "period_start",
-        "period_end",
-        "calendar_year",
-        "financial_year",
-        "assessment_year",
-        "status",
-        "first_seen_run_id",
-        "first_seen_at",
-        "last_seen_run_id",
-        "last_seen_at",
-        "last_changed_run_id",
-        "last_changed_at",
-    },
-    "cp_document_metadata": {
-        "document_id",
-        "metadata_key",
-        "value_text",
-        "value_type",
-    },
 }
 
 CURRENT_CONTROL_TABLES: set[str] = {
@@ -443,11 +289,6 @@ CURRENT_CONTROL_TABLES: set[str] = {
     "cp_simulation_runs",
     "cp_external_provider_requests",
     "cp_run_sync_summaries",
-    "cp_vault_runs",
-    "cp_vault_run_failures",
-    "cp_document_payloads",
-    "cp_documents",
-    "cp_document_metadata",
 }
 
 INDEX_STATEMENTS: tuple[str, ...] = (
@@ -457,15 +298,8 @@ INDEX_STATEMENTS: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_cp_artifact_events_run ON cp_artifact_run_events(run_id)",
     "CREATE INDEX IF NOT EXISTS idx_cp_runs_status ON cp_runs(status)",
     "CREATE INDEX IF NOT EXISTS idx_cp_runs_commit_state ON cp_runs(commit_state)",
-    "CREATE INDEX IF NOT EXISTS idx_cp_runs_kind ON cp_runs(run_kind)",
     "CREATE INDEX IF NOT EXISTS idx_cp_run_failures_run ON cp_run_failures(run_id)",
     "CREATE INDEX IF NOT EXISTS idx_cp_provider_requests_run ON cp_external_provider_requests(run_id)",
-    "CREATE INDEX IF NOT EXISTS idx_cp_documents_cat_type ON cp_documents(category, document_type)",
-    "CREATE INDEX IF NOT EXISTS idx_cp_documents_source_status ON cp_documents(source_id, status)",
-    "CREATE INDEX IF NOT EXISTS idx_cp_documents_years ON cp_documents(financial_year, calendar_year)",
-    "CREATE INDEX IF NOT EXISTS idx_cp_document_metadata_kv ON cp_document_metadata(metadata_key, value_text)",
-    "CREATE INDEX IF NOT EXISTS idx_cp_vault_runs_status ON cp_vault_runs(status)",
-    "CREATE INDEX IF NOT EXISTS idx_cp_vault_run_failures_run ON cp_vault_run_failures(run_id)",
 )
 
 
@@ -497,11 +331,6 @@ def _migrate_runs(conn: sqlite3.Connection, existing_tables: set[str]) -> None:
             diagnostics.info("SQLite Control Plane: Migrating cp_runs: adding commit_state column.")
             conn.execute(
                 "ALTER TABLE cp_runs ADD COLUMN commit_state TEXT NOT NULL DEFAULT 'NOT_STARTED'"
-            )
-        if "run_kind" not in cols:
-            diagnostics.info("SQLite Control Plane: Migrating cp_runs: adding run_kind column.")
-            conn.execute(
-                "ALTER TABLE cp_runs ADD COLUMN run_kind TEXT NOT NULL DEFAULT 'ANALYTICAL'"
             )
 
 
