@@ -21,6 +21,7 @@ from filelock import FileLock, Timeout
 
 from personal_finance_etl.infrastructure.control_plane.artifact_repository import ArtifactRepository
 from personal_finance_etl.infrastructure.control_plane.connection import SQLiteManager
+from personal_finance_etl.infrastructure.control_plane.document_repository import DocumentRepository
 from personal_finance_etl.infrastructure.control_plane.file_sync import FileSyncService
 from personal_finance_etl.infrastructure.control_plane.run_repository import RunRepository
 
@@ -40,6 +41,7 @@ class ControlPlane:
         self.base_path = base_path
         self.db = SQLiteManager(base_path, db_name)
         self.artifacts = ArtifactRepository(self.db)
+        self.documents = DocumentRepository(self.db)
         self.runs = RunRepository(self.db)
         self.file_sync = FileSyncService(self.artifacts)
         self.lock_path = os.path.join(base_path or ".", "pipeline.lock")
