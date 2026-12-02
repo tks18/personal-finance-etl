@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [12.3.2](https://github.com/tks18/personal-finance-etl/compare/12.3.1...12.3.2) (2026-12-02)
+
+
+### Others 🔧
+
+* revert to 12.2.2 commit ([dbca3ab](https://github.com/tks18/personal-finance-etl/commit/dbca3ab9bab31f0b2161f8813cc6ee86040738ee))
+
+
+### Docs 📃
+
+* remove vault store plans ([d727dd5](https://github.com/tks18/personal-finance-etl/commit/d727dd5487a5f3533895eebd2b66e7734699ee9e))
+
 ### [12.3.1](https://github.com/tks18/personal-finance-etl/compare/12.3.0...12.3.1) (2026-12-02)
 
 
