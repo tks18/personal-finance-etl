@@ -257,8 +257,6 @@ class SettingsTab(ctk.CTkFrame):  # type: ignore[misc]
 
         default_settings = Settings()
         for sec_idx, (sec_name, field_info) in enumerate(Settings.model_fields.items()):
-            if sec_name == "documents":
-                continue
             model_cls = field_info.annotation
             if not isinstance(model_cls, type) or not issubclass(model_cls, BaseModel):
                 continue

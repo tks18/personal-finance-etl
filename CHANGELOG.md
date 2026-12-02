@@ -2,6 +2,35 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [12.3.2](https://github.com/tks18/personal-finance-etl/compare/12.3.1...12.3.2) (2026-12-02)
+
+
+### Others 🔧
+
+* revert to 12.2.2 commit ([dbca3ab](https://github.com/tks18/personal-finance-etl/commit/dbca3ab9bab31f0b2161f8813cc6ee86040738ee))
+
+
+### Docs 📃
+
+* remove vault store plans ([d727dd5](https://github.com/tks18/personal-finance-etl/commit/d727dd5487a5f3533895eebd2b66e7734699ee9e))
+
+### [12.3.1](https://github.com/tks18/personal-finance-etl/compare/12.3.0...12.3.1) (2026-12-02)
+
+
+### Features 🔥
+
+* **vault:** add cp_vault_runs, cp_vault_run_failures, and observability ([986f40c](https://github.com/tks18/personal-finance-etl/commit/986f40c8ae46e7d52ab1183dd301b2461d5b7d31))
+* **vault:** add document repository, facade wiring, and tests ([38b1ef0](https://github.com/tks18/personal-finance-etl/commit/38b1ef0c38c92a9e52ac75fd5223250e3a1e2fac))
+* **vault:** add settings, discovery, and identity/period helpers ([a87c641](https://github.com/tks18/personal-finance-etl/commit/a87c641a48589bf1c8337a5b521cab9ce92b6df8))
+* **vault:** add VaultSyncService, facade, and CLI vault commands ([4d1e544](https://github.com/tks18/personal-finance-etl/commit/4d1e544150a1e013b24cfba5c479e270891f15e8))
+* **vault:** migrate control plane schema to v4 and add run kind ([90b0137](https://github.com/tks18/personal-finance-etl/commit/90b01377e7a18d85a4e79a8db1ba0ddca9dcbe08))
+
+
+### Docs 📃
+
+* **02-vault-synchr:** update documentation ([3f4aaa2](https://github.com/tks18/personal-finance-etl/commit/3f4aaa22cb1850f73697f462910bb0ebf2b0ec6c))
+* **04-studio-unifi:** update documentation ([c09ff1a](https://github.com/tks18/personal-finance-etl/commit/c09ff1a42797d4ca64b5c37d120c16ad65462673))
+
 ## [12.3.0](https://github.com/tks18/personal-finance-etl/compare/12.2.2...12.3.0) (2026-12-02)
 
 

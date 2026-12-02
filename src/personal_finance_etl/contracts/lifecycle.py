@@ -15,13 +15,7 @@ Does not own
 from enum import StrEnum
 from typing import TypedDict
 
-__all__ = [
-    "CommitState",
-    "FailureDomain",
-    "RunKind",
-    "SyncSummaryRecord",
-    "classify_failure_domain",
-]
+__all__ = ["CommitState", "FailureDomain", "SyncSummaryRecord", "classify_failure_domain"]
 
 
 class SyncSummaryRecord(TypedDict, total=False):
@@ -37,18 +31,10 @@ class SyncSummaryRecord(TypedDict, total=False):
     created_at: str
 
 
-class RunKind(StrEnum):
-    """Execution kind for Control Plane runs."""
-
-    ANALYTICAL = "ANALYTICAL"
-    VAULT = "VAULT"
-
-
 class CommitState(StrEnum):
     """Explicit cross-database transaction commit state."""
 
     NOT_STARTED = "NOT_STARTED"
-    NOT_APPLICABLE = "NOT_APPLICABLE"
     STARTED = "STARTED"
     ROLLED_BACK = "ROLLED_BACK"
     DUCKDB_COMMITTED = "DUCKDB_COMMITTED"
