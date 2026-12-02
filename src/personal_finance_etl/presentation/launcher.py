@@ -103,6 +103,26 @@ def build_argument_parser() -> argparse.ArgumentParser:
         "-c", "--config", type=str, help="Path to config.toml", default=None
     )
 
+    # 7. vault nested subcommands
+    vault_parser = subparsers.add_parser(
+        "vault", help="Manage Document Vault synchronization and status"
+    )
+    vault_subparsers = vault_parser.add_subparsers(
+        dest="vault_command", help="Vault operation to execute"
+    )
+    vault_sync_parser = vault_subparsers.add_parser(
+        "sync", help="Synchronize configured Document Vault sources into Control Plane"
+    )
+    vault_sync_parser.add_argument(
+        "-c", "--config", type=str, help="Path to config.toml", default=None
+    )
+    vault_status_parser = vault_subparsers.add_parser(
+        "status", help="Show read-only Document Vault status and last sync summary"
+    )
+    vault_status_parser.add_argument(
+        "-c", "--config", type=str, help="Path to config.toml", default=None
+    )
+
     return parser
 
 

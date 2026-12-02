@@ -35,6 +35,7 @@ from personal_finance_etl.application.operator import (
 from personal_finance_etl.application.pipeline.orchestrator import ETLOrchestrator
 from personal_finance_etl.application.pipeline.worker import WorkerPoolCoordinator
 from personal_finance_etl.application.studio import StudioLifecycleService
+from personal_finance_etl.application.vault import VaultStatus, VaultSyncResult, VaultSyncService
 from personal_finance_etl.config.financial_rules import FinancialRules
 from personal_finance_etl.config.settings import Settings
 from personal_finance_etl.contracts.event_transport import EventQueue
@@ -77,6 +78,15 @@ class ContainerProtocol(Protocol):
         rules_path: str | None = None,
     ) -> OperatorService:
         """Create and wire an OperatorService with an OperatorInspector."""
+        ...
+
+    def create_vault_sync_service(
+        self,
+        config_path: str | None = None,
+        status_queue: EventQueue | None = None,
+        settings: Settings | None = None,
+    ) -> VaultSyncService:
+        """Create and wire a VaultSyncService with configuration and observability."""
         ...
 
 
@@ -498,6 +508,33 @@ class PersonalFinanceEngine:  # pylint: disable=too-many-public-methods
         """Terminate any owned Analytics Studio child process on Core shutdown."""
         if self._studio_service is not None:
             self._studio_service.shutdown()
+
+    # --- Document Vault ---
+
+    def _resolve_container(self) -> ContainerProtocol:
+        container: ContainerProtocol | None = self.container
+        if container is None and _default_container_factory is not None:
+            container = _default_container_factory()
+        if container is None:
+            raise RuntimeError("No ServiceContainer configured for PersonalFinanceEngine.")
+        return container
+
+    def sync_vault(
+        self,
+        config_path: str | None = None,
+        status_queue: EventQueue | None = None,
+    ) -> VaultSyncResult:
+        """Execute an incremental Document Vault synchronization run."""
+        service = self._resolve_container().create_vault_sync_service(
+            config_path=config_path,
+            status_queue=status_queue,
+        )
+        return service.sync()
+
+    def get_vault_status(self, config_path: str | None = None) -> VaultStatus:
+        """Return read-only Document Vault status for the configured profile."""
+        service = self._resolve_container().create_vault_sync_service(config_path=config_path)
+        return service.get_status()
 
     @staticmethod
     def _create_malformed_event_row(raw_text: str, line_no: int, error_msg: str) -> dict[str, Any]:

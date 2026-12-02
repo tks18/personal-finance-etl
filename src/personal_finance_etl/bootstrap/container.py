@@ -22,6 +22,7 @@ from personal_finance_etl.application.facade import PersonalFinanceEngine
 from personal_finance_etl.application.operator import OperatorService
 from personal_finance_etl.application.pipeline.orchestrator import ETLOrchestrator
 from personal_finance_etl.application.studio import StudioLifecycleService
+from personal_finance_etl.application.vault import VaultSyncService
 from personal_finance_etl.config.financial_rules import FinancialRules
 from personal_finance_etl.config.settings import Settings
 from personal_finance_etl.contracts.event_transport import EventQueue
@@ -146,6 +147,17 @@ class ServiceContainer:
         """Assemble a StudioLifecycleService wired with a StudioProcessController."""
         active_controller = controller or self.create_studio_controller()
         return StudioLifecycleService(controller=active_controller)
+
+    def create_vault_sync_service(
+        self,
+        config_path: str | None = None,
+        status_queue: EventQueue | None = None,
+        settings: Settings | None = None,
+    ) -> VaultSyncService:
+        """Assemble a VaultSyncService wired with Settings and observability."""
+        cfg = settings or self.create_settings(config_path)
+        active_queue: EventQueue = status_queue or cast(EventQueue, _NullEventQueue())
+        return VaultSyncService(cfg, status_queue=active_queue)
 
     def create_engine(self) -> PersonalFinanceEngine:
         """Assemble a PersonalFinanceEngine application façade bound to this container."""
