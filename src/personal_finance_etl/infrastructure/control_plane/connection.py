@@ -50,7 +50,7 @@ class SQLiteManager:
         Database file name.
     """
 
-    SCHEMA_VERSION = 4
+    SCHEMA_VERSION = 5
 
     def __init__(self, base_path: str, db_name: str = "Raw_Documents.sqlite") -> None:
         self.db_path = os.path.join(base_path or ".", db_name)

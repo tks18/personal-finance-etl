@@ -166,6 +166,39 @@ CREATE TABLE IF NOT EXISTS cp_simulation_runs (
     FOREIGN KEY(rules_snapshot_id) REFERENCES cp_rules_snapshots(snapshot_id)
 );
 
+CREATE TABLE IF NOT EXISTS cp_vault_runs (
+    run_id TEXT PRIMARY KEY,
+    started_at TIMESTAMP NOT NULL,
+    finished_at TIMESTAMP,
+    status TEXT NOT NULL DEFAULT 'STARTED',
+    application_version TEXT,
+    schema_version TEXT,
+    settings_snapshot_id TEXT,
+    sources_total INTEGER NOT NULL DEFAULT 0,
+    sources_succeeded INTEGER NOT NULL DEFAULT 0,
+    sources_failed INTEGER NOT NULL DEFAULT 0,
+    documents_discovered INTEGER NOT NULL DEFAULT 0,
+    unchanged_count INTEGER NOT NULL DEFAULT 0,
+    new_count INTEGER NOT NULL DEFAULT 0,
+    changed_count INTEGER NOT NULL DEFAULT 0,
+    missing_count INTEGER NOT NULL DEFAULT 0,
+    payloads_stored INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY(settings_snapshot_id) REFERENCES cp_settings_snapshots(snapshot_id)
+);
+
+CREATE TABLE IF NOT EXISTS cp_vault_run_failures (
+    failure_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    source_id TEXT,
+    document_id TEXT,
+    stage TEXT NOT NULL,
+    error_type TEXT NOT NULL,
+    error_message TEXT NOT NULL,
+    failure_domain TEXT NOT NULL,
+    occurred_at TIMESTAMP NOT NULL,
+    FOREIGN KEY(run_id) REFERENCES cp_vault_runs(run_id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS cp_document_payloads (
     payload_id TEXT PRIMARY KEY,
     sha256 TEXT NOT NULL UNIQUE,
@@ -202,9 +235,9 @@ CREATE TABLE IF NOT EXISTS cp_documents (
     last_changed_at TIMESTAMP,
     UNIQUE(source_id, relative_path),
     FOREIGN KEY(payload_id) REFERENCES cp_document_payloads(payload_id),
-    FOREIGN KEY(first_seen_run_id) REFERENCES cp_runs(run_id),
-    FOREIGN KEY(last_seen_run_id) REFERENCES cp_runs(run_id),
-    FOREIGN KEY(last_changed_run_id) REFERENCES cp_runs(run_id)
+    FOREIGN KEY(first_seen_run_id) REFERENCES cp_vault_runs(run_id),
+    FOREIGN KEY(last_seen_run_id) REFERENCES cp_vault_runs(run_id),
+    FOREIGN KEY(last_changed_run_id) REFERENCES cp_vault_runs(run_id)
 );
 
 CREATE TABLE IF NOT EXISTS cp_document_metadata (
@@ -328,6 +361,35 @@ REQUIRED_SCHEMA_COLUMNS: dict[str, set[str]] = {
         "status",
         "result_fingerprint",
     },
+    "cp_vault_runs": {
+        "run_id",
+        "started_at",
+        "finished_at",
+        "status",
+        "application_version",
+        "schema_version",
+        "settings_snapshot_id",
+        "sources_total",
+        "sources_succeeded",
+        "sources_failed",
+        "documents_discovered",
+        "unchanged_count",
+        "new_count",
+        "changed_count",
+        "missing_count",
+        "payloads_stored",
+    },
+    "cp_vault_run_failures": {
+        "failure_id",
+        "run_id",
+        "source_id",
+        "document_id",
+        "stage",
+        "error_type",
+        "error_message",
+        "failure_domain",
+        "occurred_at",
+    },
     "cp_document_payloads": {
         "payload_id",
         "sha256",
@@ -381,6 +443,8 @@ CURRENT_CONTROL_TABLES: set[str] = {
     "cp_simulation_runs",
     "cp_external_provider_requests",
     "cp_run_sync_summaries",
+    "cp_vault_runs",
+    "cp_vault_run_failures",
     "cp_document_payloads",
     "cp_documents",
     "cp_document_metadata",
@@ -400,6 +464,8 @@ INDEX_STATEMENTS: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_cp_documents_source_status ON cp_documents(source_id, status)",
     "CREATE INDEX IF NOT EXISTS idx_cp_documents_years ON cp_documents(financial_year, calendar_year)",
     "CREATE INDEX IF NOT EXISTS idx_cp_document_metadata_kv ON cp_document_metadata(metadata_key, value_text)",
+    "CREATE INDEX IF NOT EXISTS idx_cp_vault_runs_status ON cp_vault_runs(status)",
+    "CREATE INDEX IF NOT EXISTS idx_cp_vault_run_failures_run ON cp_vault_run_failures(run_id)",
 )
 
 
