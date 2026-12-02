@@ -299,7 +299,7 @@ Actions:
 
 No edit/delete actions.
 
-## Workstream 7 — Operations run-kind integration
+## Workstream 7 — Operations Vault run integration
 
 ### Modify
 
@@ -308,16 +308,16 @@ No edit/delete actions.
 - `analytics/operations.py`
 - `pages/operations.py`
 
-Add `run_kind` to `OperationRunRecord`.
+Add `run_kind` (`ANALYTICAL` | `VAULT`) to `OperationRunRecord`.
 
 Add optional `run_kind` to `RunHistoryFilter`.
 
-Update `query_cp_runs_with_sync()` to:
+Update `query_cp_runs_with_sync()` (and add `query_cp_vault_runs()`) to:
 
-- select run kind when column exists;
-- remain defensively compatible with older pre-Initiative databases if Studio's compatibility policy requires it;
-- filter by kind when requested;
-- avoid assuming Vault runs have analytical sync summaries.
+- query `cp_runs` + `cp_run_sync_summaries` for `ANALYTICAL` runs;
+- query `cp_vault_runs` (and `cp_vault_run_failures` for failure counts/details) for `VAULT` runs when `cp_vault_runs` exists;
+- remain defensively compatible with older pre-Initiative databases where `cp_vault_runs` does not exist;
+- filter by `run_kind` when requested without assuming Vault runs have analytical sync summaries or `cp_runs` columns.
 
 Update service cache keys to include run kind.
 
@@ -329,7 +329,7 @@ Do not create a Vault Operations page.
 
 `data/catalog.py` currently describes Control Plane surfaces including `cp_file_registry` and `cp_file_payloads` and labels payloads as retained raw evidence bytes/on-demand download.
 
-Update catalog surface definitions for the new document tables if the catalog intentionally inventories Control Plane tables. Preserve the rule that payload tables are inspectable as schema surfaces but BLOB bytes are not casually previewed.
+Update catalog surface definitions for the new Vault tables (`cp_documents`, `cp_document_metadata`, `cp_document_payloads`, `cp_vault_runs`, `cp_vault_run_failures`) if the catalog intentionally inventories Control Plane tables. Preserve the rule that payload tables are inspectable as schema surfaces but BLOB bytes are not casually previewed.
 
 If the Explorer exposes the expanded Control Plane universe, update expected surface counts/tests from implementation facts rather than hardcoding the old 82 count blindly.
 
