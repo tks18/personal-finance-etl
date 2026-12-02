@@ -18,12 +18,13 @@ Does not own
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class HashPolicy(StrEnum):
@@ -506,6 +507,134 @@ def _flatten_settings_to_records(
         )
 
 
+_ALLOWED_PERIOD_TOKENS = {
+    "year",
+    "month",
+    "financial_year",
+    "assessment_year",
+    "date",
+    "start_date",
+    "end_date",
+}
+
+
+class DocumentPeriodSettings(BaseModel):
+    """Bounded period extraction contract for a configured document source."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal[
+        "none",
+        "single_date",
+        "month",
+        "calendar_year",
+        "financial_year",
+        "assessment_year",
+        "date_range",
+    ] = "none"
+    source: Literal["path", "filename", "fixed"] = "path"
+    pattern: str | None = None
+    fixed_value: str | None = None
+
+    @model_validator(mode="after")
+    def _validate_period_shape(self) -> DocumentPeriodSettings:
+        if self.kind == "none":
+            return self
+        if self.source == "fixed":
+            if not self.fixed_value or not self.fixed_value.strip():
+                raise ValueError("fixed_value is required when period source is 'fixed'.")
+            return self
+        if not self.pattern or not self.pattern.strip():
+            raise ValueError(
+                f"pattern is required when period kind is '{self.kind}' and source is '{self.source}'."
+            )
+        tokens = re.findall(r"\{([^{}]+)\}", self.pattern)
+        if not tokens:
+            raise ValueError(
+                "period pattern must contain at least one bounded token such as {year}."
+            )
+        unknown = [t for t in tokens if t not in _ALLOWED_PERIOD_TOKENS]
+        if unknown:
+            raise ValueError(f"Unsupported period pattern token(s): {', '.join(unknown)}.")
+        return self
+
+
+class DocumentSourceSettings(BaseModel):
+    """Configuration for a single arbitrary financial document source."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    name: str | None = None
+    path: str
+    category: str
+    type: str
+    recursive: bool = True
+    extensions: list[str] = Field(default_factory=list)
+    metadata: dict[str, str | int | float | bool] = Field(default_factory=dict)
+    period: DocumentPeriodSettings | None = None
+
+    @field_validator("id")
+    @classmethod
+    def _normalize_id(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if not normalized:
+            raise ValueError("Document source id must be a non-empty string.")
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", normalized):
+            raise ValueError(
+                "Document source id must start with an alphanumeric character and contain only a-z, 0-9, '_' or '-'."
+            )
+        return normalized
+
+    @field_validator("path", "category", "type")
+    @classmethod
+    def _require_non_blank(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Document source path, category, and type must be non-empty strings.")
+        return stripped
+
+    @field_validator("extensions")
+    @classmethod
+    def _normalize_extensions(cls, values: list[str]) -> list[str]:
+        normalized: list[str] = []
+        seen: set[str] = set()
+        for raw in values:
+            ext = raw.strip().lower().lstrip(".")
+            if not ext:
+                raise ValueError("Document source extensions must not contain blank entries.")
+            if ext not in seen:
+                seen.add(ext)
+                normalized.append(ext)
+        return normalized
+
+    @model_validator(mode="after")
+    def _default_name(self) -> DocumentSourceSettings:
+        if self.name is None or not self.name.strip():
+            self.name = self.id
+        else:
+            self.name = self.name.strip()
+        return self
+
+
+class DocumentsSettings(BaseModel):
+    """Top-level Document Vault configuration section."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    sources: list[DocumentSourceSettings] = Field(default_factory=list[DocumentSourceSettings])
+
+    @model_validator(mode="after")
+    def _validate_unique_source_ids(self) -> DocumentsSettings:
+        seen: set[str] = set()
+        for src in self.sources:
+            if src.id in seen:
+                raise ValueError(f"Duplicate document source id: '{src.id}'.")
+            seen.add(src.id)
+        return self
+
+
 class Settings(BaseModel):
     """Execution environment settings, warehouse paths, and dependency file locations."""
 
@@ -518,6 +647,7 @@ class Settings(BaseModel):
     observability: ObservabilitySettings = Field(default_factory=ObservabilitySettings)
     performance: PerformanceSettings = Field(default_factory=PerformanceSettings)
     market_data: MarketDataSettings = Field(default_factory=MarketDataSettings)
+    documents: DocumentsSettings = Field(default_factory=DocumentsSettings)
 
     def resolve_logs_dir(self) -> Path:
         """Resolve the active logs directory path against target base path if relative.
