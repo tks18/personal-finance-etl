@@ -48,14 +48,13 @@ Vault sync sequence:
 Settings load/validation
   -> ControlPlane.open()  # acquires existing pipeline.lock
   -> ensure_schema()
-  -> runs.start_run(cfg_json, rules_json=None, run_kind=VAULT)
-  -> set active run context
-  -> sync configured sources
-  -> finish run SUCCESS/PARTIAL/FAILED with NOT_APPLICABLE commit state
+  -> documents.start_vault_run(cfg_json)  # inserts into cp_vault_runs
+  -> sync configured sources (failures recorded in cp_vault_run_failures)
+  -> documents.finish_vault_run(run_id, outcome, summary_counts)
   -> close/release lock
 ```
 
-Settings snapshot should use the existing canonical snapshot mechanism. Rules snapshot stays null.
+Settings snapshot should use `cp_settings_snapshots` via canonical JSON hashing. Rules snapshot is not used.
 
 ### Failure semantics
 
@@ -116,14 +115,15 @@ Two logical documents with identical bytes reuse one `cp_document_payloads` row.
 
 Do not delete an old payload merely because one document changes. Evidence retention is safer than premature garbage collection. Payload GC is outside Initiative A.
 
-## Workstream 4 — Vault run summary/status
+## Workstream 4 — Vault run & failure tables (`cp_vault_runs`, `cp_vault_run_failures`)
 
-Do not reuse `cp_run_sync_summaries` blindly if its columns/semantics are analytical artifact synchronization. Prefer either:
+Keep Vault runs and Vault run failures completely separate from analytical `cp_runs` and `cp_run_failures` so analytical commit-state and ISIN failure semantics remain uncontaminated:
 
-- a small Vault-specific run summary table if durable counts are required for fast status/Studio Operations; or
-- derive counts from document/run provenance if this stays simple.
+- `cp_vault_runs`: `run_id PK`, `started_at`, `finished_at`, `status` (`STARTED`, `SUCCESS`, `PARTIAL`, `FAILED`), `application_version`, `schema_version`, `settings_snapshot_id`, `sources_total`, `sources_succeeded`, `sources_failed`, `documents_discovered`, `unchanged_count`, `new_count`, `changed_count`, `missing_count`, `payloads_stored`.
+- `cp_vault_run_failures`: `failure_id PK`, `run_id FK -> cp_vault_runs(run_id)`, `source_id`, `document_id`, `stage`, `error_type`, `error_message`, `failure_domain`, `occurred_at`.
+- Stale Vault run recovery marks interrupted `STARTED` rows in `cp_vault_runs` as `FAILED` and logs an `InterruptedRunError` row in `cp_vault_run_failures` without touching `cp_runs` or `RECOVERY_REQUIRED`.
 
-Choose the least schema surface after inspecting Phase 01 implementation. The required status contract is:
+The required status contract is:
 
 ```text
 run_id
@@ -255,7 +255,7 @@ Required scenarios:
 10. inaccessible source does not mark all prior rows MISSING;
 11. one source failure + one source success yields PARTIAL and preserves success;
 12. infrastructure failure yields FAILED;
-13. Vault run has `run_kind=VAULT`, rules snapshot null, neutral commit state;
+13. Vault run is recorded in `cp_vault_runs` (not `cp_runs`) with summary counts;
 14. Settings snapshot is recorded;
 15. analytical run behavior remains unchanged;
 16. lock collision analytical -> Vault;
