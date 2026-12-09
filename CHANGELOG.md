@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [12.3.3](https://github.com/tks18/personal-finance-etl/compare/12.3.2...12.3.3) (2026-12-09)
+
+
+### Bug Fixes 🛠
+
+* **wealth:** fix foreign exposure wrongly taking full invt value ([0765719](https://github.com/tks18/personal-finance-etl/commit/07657198061473ff5cf6629ef8e9375a0bacd30f))
+
 ### [12.3.2](https://github.com/tks18/personal-finance-etl/compare/12.3.1...12.3.2) (2026-12-02)
 
 
