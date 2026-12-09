@@ -111,3 +111,29 @@ def test_monte_carlo_reproducibility_invariants() -> None:
     # Monthly seed generation is pure and deterministic
     m_seed = derive_monthly_seed(seed_phrase, 2026, 6)
     assert m_seed == (2026 * 12 + 6 + offset1)
+
+
+def test_aggregate_currency_analytics_excludes_default_currency() -> None:
+    """Verify Total_Foreign_Currency_Exposure excludes default_currency_id and takes month-end snapshot."""
+    from datetime import date
+
+    import polars as pl
+
+    from personal_finance_etl.domain.wealth.market_valuation import aggregate_currency_analytics
+
+    df = pl.DataFrame(
+        {
+            "Closing_Date": [
+                date(2026, 12, 4),
+                date(2026, 12, 4),
+                date(2026, 12, 5),
+                date(2026, 12, 5),
+            ],
+            "CURRENCY_ID": ["INR_INR", "INR_USD", "INR_INR", "INR_USD"],
+            "Total_Current_Value": [2_692_935.37, 44_849.74, 2_692_935.37, 45_000.00],
+        }
+    )
+    res = aggregate_currency_analytics(df, default_currency_id="INR_INR").collect()
+    assert res.height == 1
+    assert res["MONTH_END_DATE"][0] == date(2026, 12, 31)
+    assert res["Total_Foreign_Currency_Exposure"][0] == pytest.approx(45_000.00)
