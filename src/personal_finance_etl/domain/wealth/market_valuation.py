@@ -92,7 +92,14 @@ def aggregate_currency_analytics(
         pl.col("Closing_Date") == pl.col("Max_Closing_Date")
     )
     return lf_snapshot.group_by("MONTH_END_DATE").agg(
-        pl.col("Total_Current_Value").sum().fill_null(0.0).alias("Total_Foreign_Currency_Exposure")
+        pl.col("Total_Invested_Value")
+        .sum()
+        .fill_null(0.0)
+        .alias("Foreign_Currency_Invested_Value"),
+        pl.col("Total_Current_Value").sum().fill_null(0.0).alias("Total_Foreign_Currency_Exposure"),
+        pl.col("Unrealized_PL").sum().fill_null(0.0).alias("Foreign_Currency_Unrealized_PL"),
+        pl.col("Asset_PnL").sum().fill_null(0.0).alias("Foreign_Currency_Asset_PnL"),
+        pl.col("Forex_PnL").sum().fill_null(0.0).alias("Foreign_Currency_Forex_PnL"),
     )
 
 
@@ -126,10 +133,20 @@ def inject_portfolio_market_values(
             lf_foreign_exposure = aggregate_currency_analytics(df_inv_curr, default_currency_id)
             lf_inv_port_agg = lf_inv_port_agg.join(
                 lf_foreign_exposure, on="MONTH_END_DATE", how="left"
-            ).with_columns(pl.col("Total_Foreign_Currency_Exposure").fill_null(0.0))
+            ).with_columns(
+                pl.col("Foreign_Currency_Invested_Value").fill_null(0.0),
+                pl.col("Total_Foreign_Currency_Exposure").fill_null(0.0),
+                pl.col("Foreign_Currency_Unrealized_PL").fill_null(0.0),
+                pl.col("Foreign_Currency_Asset_PnL").fill_null(0.0),
+                pl.col("Foreign_Currency_Forex_PnL").fill_null(0.0),
+            )
         else:
             lf_inv_port_agg = lf_inv_port_agg.with_columns(
-                pl.lit(0.0).alias("Total_Foreign_Currency_Exposure")
+                pl.lit(0.0).alias("Foreign_Currency_Invested_Value"),
+                pl.lit(0.0).alias("Total_Foreign_Currency_Exposure"),
+                pl.lit(0.0).alias("Foreign_Currency_Unrealized_PL"),
+                pl.lit(0.0).alias("Foreign_Currency_Asset_PnL"),
+                pl.lit(0.0).alias("Foreign_Currency_Forex_PnL"),
             )
 
         return (
@@ -145,13 +162,11 @@ def inject_portfolio_market_values(
                 pl.col("Closing_Unrealized_PL").fill_null(0.0),
                 pl.col("Closing_Asset_PnL").fill_null(0.0),
                 pl.col("Closing_Forex_PnL").fill_null(0.0),
+                pl.col("Foreign_Currency_Invested_Value").fill_null(0.0),
                 pl.col("Total_Foreign_Currency_Exposure").fill_null(0.0),
-            )
-            .with_columns(
-                pl.when(pl.col("Total_Net_Worth") > 0)
-                .then(pl.col("Total_Foreign_Currency_Exposure") / pl.col("Total_Net_Worth"))
-                .otherwise(0.0)
-                .alias("Foreign_Exposure_Pct")
+                pl.col("Foreign_Currency_Unrealized_PL").fill_null(0.0),
+                pl.col("Foreign_Currency_Asset_PnL").fill_null(0.0),
+                pl.col("Foreign_Currency_Forex_PnL").fill_null(0.0),
             )
             .with_columns(
                 pl.when(pl.col("Closing_Investment_Book_Value") > 0)
@@ -179,6 +194,19 @@ def inject_portfolio_market_values(
                 .otherwise(pl.col("Liquid_Assets"))
                 .alias("Liquid_Assets_Market"),
             )
+            .with_columns(
+                pl.when(pl.col("Total_Net_Worth_Market") > 0)
+                .then(pl.col("Total_Foreign_Currency_Exposure") / pl.col("Total_Net_Worth_Market"))
+                .otherwise(0.0)
+                .alias("Foreign_Exposure_Pct"),
+                pl.when(pl.col("Closing_Investment_Market_Value") > 0)
+                .then(
+                    pl.col("Total_Foreign_Currency_Exposure")
+                    / pl.col("Closing_Investment_Market_Value")
+                )
+                .otherwise(0.0)
+                .alias("Foreign_Exposure_of_Investments_Pct"),
+            )
         )
 
     return lf_monthly_totals.with_columns(
@@ -191,6 +219,11 @@ def inject_portfolio_market_values(
         pl.lit(0.0).alias("Closing_Unrealized_PL"),
         pl.lit(0.0).alias("Closing_Asset_PnL"),
         pl.lit(0.0).alias("Closing_Forex_PnL"),
+        pl.lit(0.0).alias("Foreign_Currency_Invested_Value"),
         pl.lit(0.0).alias("Total_Foreign_Currency_Exposure"),
+        pl.lit(0.0).alias("Foreign_Currency_Unrealized_PL"),
+        pl.lit(0.0).alias("Foreign_Currency_Asset_PnL"),
+        pl.lit(0.0).alias("Foreign_Currency_Forex_PnL"),
         pl.lit(0.0).alias("Foreign_Exposure_Pct"),
+        pl.lit(0.0).alias("Foreign_Exposure_of_Investments_Pct"),
     )

@@ -62,7 +62,7 @@ class NetWorthBuilder:
         lf_monthly_totals = self._build_monthly_totals(lf_nw_summary)
 
         return {
-            "lf_nw_summary": lf_nw_summary.drop("Is_Liquid"),
+            "lf_nw_summary": lf_nw_summary,
             "lf_monthly_totals": lf_monthly_totals,
         }
 
@@ -75,12 +75,36 @@ class NetWorthBuilder:
         lf_activity = self.ledger_res["lf_activity"]
         lf_balances = self.ledger_res["lf_balances"]
 
-        lf_assets_months = lf_months.join(
-            lf_asset.select(
-                [pl.col("UID").alias("ASSET_SUBCATEGORY_ID"), pl.col("Is_Liquid").fill_null(True)]
-            ),
-            how="cross",
-        )
+        df_asset_cat = self.dfs.get("df_d_asset_category")
+        if df_asset_cat is not None:
+            lf_cat = df_asset_cat.lazy() if isinstance(df_asset_cat, pl.DataFrame) else df_asset_cat
+            lf_asset_dim = lf_asset.join(
+                lf_cat.select([pl.col("UID").alias("ASSET_GROUP_ID"), pl.col("ASSET_GROUP")]),
+                on="ASSET_GROUP_ID",
+                how="left",
+            ).select(
+                [
+                    pl.col("UID").alias("ASSET_SUBCATEGORY_ID"),
+                    pl.col("ASSET_NAME"),
+                    pl.col("ASSET_GROUP"),
+                    pl.col("CURRENCY_ID"),
+                    pl.col("Is_Liquid").fill_null(True),
+                ]
+            )
+        else:
+            lf_asset_dim = lf_asset.select(
+                [
+                    pl.col("UID").alias("ASSET_SUBCATEGORY_ID"),
+                    pl.col("ASSET_NAME"),
+                    pl.lit(None, dtype=pl.Utf8).alias("ASSET_GROUP"),
+                    pl.col("CURRENCY_ID"),
+                    pl.col("Is_Liquid").fill_null(True),
+                ]
+            )
+
+        lf_assets_months = lf_months.with_columns(
+            pl.col("MONTH_START_DATE").dt.strftime("%Y-%m").alias("YEAR_MONTH")
+        ).join(lf_asset_dim, how="cross")
 
         return (
             lf_assets_months.join(
@@ -459,6 +483,7 @@ class NetWorthBuilder:
         )
 
         return lf_monthly_totals.with_columns(
+            pl.col("MONTH_START_DATE").dt.strftime("%Y-%m").alias("YEAR_MONTH"),
             net_savings_flow.alias("Net_Savings_Flow"),
             market_return_flow.alias("Market_Return_Flow"),
             attribution_residual.alias("Attribution_Residual"),

@@ -90,7 +90,13 @@ CREATE TABLE IF NOT EXISTS gold.wealth_asset_breakdown (
     -- Identifiers
     MONTH_START_DATE DATE,
     MONTH_END_DATE DATE,
+    YEAR_MONTH TEXT,
     ASSET_SUBCATEGORY_ID TEXT,
+    -- Descriptors/Classifications
+    ASSET_NAME TEXT,
+    ASSET_GROUP TEXT,
+    CURRENCY_ID TEXT,
+    Is_Liquid BOOLEAN,
     -- Position Values
     Opening_Balance DOUBLE,
     Closing_Balance DOUBLE,
@@ -133,6 +139,7 @@ CREATE TABLE IF NOT EXISTS gold.core_monthly_fact (
     -- Identifiers
     MONTH_START_DATE DATE,
     MONTH_END_DATE DATE,
+    YEAR_MONTH TEXT,
     -- Descriptors/Classifications
     Months_Elapsed BIGINT,
     -- Position Values
@@ -164,7 +171,11 @@ CREATE TABLE IF NOT EXISTS gold.core_monthly_fact (
     Total_Net_Worth DOUBLE,
     Total_Net_Worth_Market DOUBLE,
     -- Local/FX Values
+    Foreign_Currency_Invested_Value DOUBLE,
     Total_Foreign_Currency_Exposure DOUBLE,
+    Foreign_Currency_Unrealized_PL DOUBLE,
+    Foreign_Currency_Asset_PnL DOUBLE,
+    Foreign_Currency_Forex_PnL DOUBLE,
     -- Absolute Returns
     Opening_Unrealized_PL DOUBLE,
     Closing_Unrealized_PL DOUBLE,
@@ -175,6 +186,7 @@ CREATE TABLE IF NOT EXISTS gold.core_monthly_fact (
     Closing_Investment_XIRR DOUBLE,
     -- Risk & Weights
     Foreign_Exposure_Pct DOUBLE,
+    Foreign_Exposure_of_Investments_Pct DOUBLE,
     CPI_INDEX DOUBLE,
     INFLATION_YOY_PCT DOUBLE,
     -- Net-Worth Change Attribution
@@ -329,6 +341,7 @@ CREATE TABLE IF NOT EXISTS gold.investment_portfolio_summary (
     ISIN_Forex_PnL DOUBLE,
     ISIN_Forex_Contribution_Pct DOUBLE,
     -- Performance Returns
+    ISIN_XIRR DOUBLE,
     ISIN_XIRR_Local DOUBLE,
     ISIN_FX_XIRR_Impact DOUBLE,
     -- Benchmark Comparisons
@@ -408,6 +421,14 @@ CREATE TABLE IF NOT EXISTS gold.investment_by_isin (
     Closing_Date DATE NOT NULL,
     ISIN TEXT NOT NULL,
     CURRENCY_ID TEXT,
+    -- Descriptors/Classifications
+    INSTRUMENT_NAME TEXT,
+    INSTRUMENT_CLASS TEXT,
+    INSTRUMENT_TYPE TEXT,
+    INSTRUMENT_SUBTYPE TEXT,
+    SECTOR TEXT,
+    COUNTRY TEXT,
+    GEO TEXT,
     -- Position Values
     Total_Invested_Value DOUBLE,
     Total_Current_Value DOUBLE,
@@ -651,6 +672,9 @@ CREATE TABLE IF NOT EXISTS gold.investment_by_portfolio (
     FY_Realized_Gain DOUBLE,
     FY_Realized_Loss DOUBLE,
     FY_Realized_Net_PnL DOUBLE,
+    LTCG_Tax_If_Sold DOUBLE,
+    STCG_Tax_If_Sold DOUBLE,
+    Total_Tax_If_Sold DOUBLE,
     -- Portfolio Concentration
     Top1_Holding_Weight DOUBLE,
     Top5_Holdings_Weight DOUBLE,

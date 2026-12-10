@@ -216,6 +216,7 @@ class InvestmentAnalyticsBuilder:
                     [
                         "MONTH_START_DATE",
                         "ISIN",
+                        "XIRR",
                         "FX_XIRR_Impact",
                         "XIRR_Local",
                         "BM_XIRR",
@@ -230,6 +231,7 @@ class InvestmentAnalyticsBuilder:
                 on=["MONTH_START_DATE", "ISIN"],
                 how="left",
             ).with_columns(
+                pl.col("XIRR").alias("ISIN_XIRR"),
                 pl.col("FX_XIRR_Impact").alias("ISIN_FX_XIRR_Impact"),
                 pl.col("XIRR_Local").alias("ISIN_XIRR_Local"),
                 pl.col("BM_XIRR").alias("ISIN_BM_XIRR"),
@@ -239,6 +241,7 @@ class InvestmentAnalyticsBuilder:
             )
 
         return lf_isin_agg.with_columns(
+            pl.lit(None, dtype=pl.Float64).alias("ISIN_XIRR"),
             pl.lit(None, dtype=pl.Float64).alias("ISIN_FX_XIRR_Impact"),
             pl.lit(None, dtype=pl.Float64).alias("ISIN_XIRR_Local"),
             pl.lit(None, dtype=pl.Float64).alias("ISIN_BM_XIRR"),
@@ -297,6 +300,7 @@ class InvestmentAnalyticsBuilder:
                 "Sector_Weight",
                 "Monthly_Market_Value_Change_Pct",
                 "Tax_Harvesting_Priority_Score",
+                "ISIN_XIRR",
                 "ISIN_FX_XIRR_Impact",
                 "ISIN_XIRR_Local",
                 "ISIN_BM_XIRR",
