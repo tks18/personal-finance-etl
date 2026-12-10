@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [12.3.4](https://github.com/tks18/personal-finance-etl/compare/12.3.3...12.3.4) (2026-12-10)
+
+
+### Bug Fixes 🛠
+
+* **wealth:** filter default currency and add FX attribution metrics ([8fb95b3](https://github.com/tks18/personal-finance-etl/commit/8fb95b323e944eafb0eebd8d1ef7f0af755adda6))
+
+
+### Features 🔥
+
+* **gold:** enrich investment and wealth gold tables for Studio ([14fe63a](https://github.com/tks18/personal-finance-etl/commit/14fe63a6084f67a413fa0419c6b6eae74309eb39))
+
 ### [12.3.3](https://github.com/tks18/personal-finance-etl/compare/12.3.2...12.3.3) (2026-12-09)
 
 
