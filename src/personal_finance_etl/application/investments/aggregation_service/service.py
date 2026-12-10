@@ -134,12 +134,20 @@ class PostProcessor:
 
     def _build_master_metadata(self) -> pl.LazyFrame:
         """Construct LazyFrame of instrument metadata with sanitized null defaults."""
-        master_records = [{"ISIN": k, **v} for k, v in self.ctx.isin_master.items()]
+        master_records = [
+            {
+                "ISIN": k,
+                **v,
+                "INSTRUMENT_NAME": v.get("INSTRUMENT_NAME") or v.get("NAME") or "Unknown",
+            }
+            for k, v in self.ctx.isin_master.items()
+        ]
         return (
             pl.LazyFrame(master_records)
             .select(
                 [
                     "ISIN",
+                    "INSTRUMENT_NAME",
                     "INSTRUMENT_CLASS",
                     "INSTRUMENT_SUBTYPE",
                     "INSTRUMENT_TYPE",
@@ -150,6 +158,7 @@ class PostProcessor:
                 ]
             )
             .with_columns(
+                pl.col("INSTRUMENT_NAME").fill_null("Unknown"),
                 pl.col("INSTRUMENT_TYPE").fill_null("Unknown"),
                 pl.col("SECTOR").fill_null("Unknown"),
                 pl.col("INDUSTRY").fill_null("Unknown"),
@@ -272,6 +281,13 @@ class PostProcessor:
                 [
                     "Closing_Date",
                     "ISIN",
+                    "INSTRUMENT_NAME",
+                    "INSTRUMENT_CLASS",
+                    "INSTRUMENT_TYPE",
+                    "INSTRUMENT_SUBTYPE",
+                    "SECTOR",
+                    "COUNTRY",
+                    "GEO",
                     "CAGR",
                     "BM_CAGR",
                     "Is_Lagging_Benchmark",
@@ -286,6 +302,13 @@ class PostProcessor:
             )
             .group_by(["Closing_Date", "ISIN"])
             .agg(
+                pl.col("INSTRUMENT_NAME").first(),
+                pl.col("INSTRUMENT_CLASS").first(),
+                pl.col("INSTRUMENT_TYPE").first(),
+                pl.col("INSTRUMENT_SUBTYPE").first(),
+                pl.col("SECTOR").first(),
+                pl.col("COUNTRY").first(),
+                pl.col("GEO").first(),
                 pl.col("CAGR").first(),
                 pl.col("BM_CAGR").first(),
                 pl.col("Is_Lagging_Benchmark").first(),
@@ -457,10 +480,34 @@ class PostProcessor:
                 pl.lit(0.0).alias("LTCG_Mature_Value"),
             )
 
+        if "LTCG_Tax_If_Sold" in schema_names and "STCG_Tax_If_Sold" in schema_names:
+            tax_exposure = (
+                lazy_df_agg.group_by("Closing_Date")
+                .agg(
+                    pl.col("LTCG_Tax_If_Sold").sum().fill_null(0.0).alias("LTCG_Tax_If_Sold"),
+                    pl.col("STCG_Tax_If_Sold").sum().fill_null(0.0).alias("STCG_Tax_If_Sold"),
+                )
+                .with_columns(
+                    (pl.col("LTCG_Tax_If_Sold") + pl.col("STCG_Tax_If_Sold")).alias(
+                        "Total_Tax_If_Sold"
+                    )
+                )
+            )
+        else:
+            tax_exposure = base_port.select("Closing_Date").with_columns(
+                pl.lit(0.0).alias("LTCG_Tax_If_Sold"),
+                pl.lit(0.0).alias("STCG_Tax_If_Sold"),
+                pl.lit(0.0).alias("Total_Tax_If_Sold"),
+            )
+
         return (
             base_port.join(concentration, on=["Closing_Date"], how="left")
             .join(ltcg_ladder, on=["Closing_Date"], how="left")
+            .join(tax_exposure, on=["Closing_Date"], how="left")
             .with_columns(
+                pl.col("LTCG_Tax_If_Sold").fill_null(0.0),
+                pl.col("STCG_Tax_If_Sold").fill_null(0.0),
+                pl.col("Total_Tax_If_Sold").fill_null(0.0),
                 pl.col("Top1_Holding_Weight").fill_null(0.0),
                 pl.col("Top5_Holdings_Weight").fill_null(0.0),
                 pl.col("Top10_Holdings_Weight").fill_null(0.0),
