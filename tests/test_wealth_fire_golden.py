@@ -130,10 +130,18 @@ def test_aggregate_currency_analytics_excludes_default_currency() -> None:
                 date(2026, 12, 5),
             ],
             "CURRENCY_ID": ["INR_INR", "INR_USD", "INR_INR", "INR_USD"],
+            "Total_Invested_Value": [2_000_000.0, 30_000.0, 2_000_000.0, 30_000.0],
             "Total_Current_Value": [2_692_935.37, 44_849.74, 2_692_935.37, 45_000.00],
+            "Unrealized_PL": [692_935.37, 14_849.74, 692_935.37, 15_000.00],
+            "Asset_PnL": [692_935.37, 12_000.00, 692_935.37, 12_100.00],
+            "Forex_PnL": [0.0, 2_849.74, 0.0, 2_900.00],
         }
     )
     res = aggregate_currency_analytics(df, default_currency_id="INR_INR").collect()
     assert res.height == 1
     assert res["MONTH_END_DATE"][0] == date(2026, 12, 31)
+    assert res["Foreign_Currency_Invested_Value"][0] == pytest.approx(30_000.00)
     assert res["Total_Foreign_Currency_Exposure"][0] == pytest.approx(45_000.00)
+    assert res["Foreign_Currency_Unrealized_PL"][0] == pytest.approx(15_000.00)
+    assert res["Foreign_Currency_Asset_PnL"][0] == pytest.approx(12_100.00)
+    assert res["Foreign_Currency_Forex_PnL"][0] == pytest.approx(2_900.00)
