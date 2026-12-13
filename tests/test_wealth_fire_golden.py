@@ -145,3 +145,218 @@ def test_aggregate_currency_analytics_excludes_default_currency() -> None:
     assert res["Foreign_Currency_Unrealized_PL"][0] == pytest.approx(15_000.00)
     assert res["Foreign_Currency_Asset_PnL"][0] == pytest.approx(12_100.00)
     assert res["Foreign_Currency_Forex_PnL"][0] == pytest.approx(2_900.00)
+
+
+def test_aggregate_currency_analytics_multiple_foreign_currencies_different_dates() -> None:
+    """CORE-03: Latest observation per month and foreign currency contributes to all 5 fields."""
+    from datetime import date
+
+    import polars as pl
+
+    from personal_finance_etl.domain.wealth.market_valuation import aggregate_currency_analytics
+
+    df = pl.DataFrame(
+        {
+            "Closing_Date": [
+                date(2026, 12, 1),
+                date(2026, 12, 1),
+                date(2026, 12, 2),
+                date(2026, 12, 4),
+                date(2026, 12, 4),
+                date(2026, 12, 5),
+                date(2026, 12, 5),
+            ],
+            "CURRENCY_ID": [
+                "INR_INR",
+                "INR_EUR",
+                "INR_USD",
+                "INR_INR",
+                "INR_EUR",
+                "INR_INR",
+                "INR_USD",
+            ],
+            "Total_Invested_Value": [
+                1_000_000.0,
+                16_000.0,
+                30_000.0,
+                1_500_000.0,
+                16_000.0,
+                2_000_000.0,
+                30_000.0,
+            ],
+            "Total_Current_Value": [
+                1_200_000.0,
+                18_500.0,
+                42_000.0,
+                1_750_000.0,
+                20_000.0,
+                2_600_000.0,
+                45_000.0,
+            ],
+            "Unrealized_PL": [
+                200_000.0,
+                2_500.0,
+                12_000.0,
+                250_000.0,
+                4_000.0,
+                600_000.0,
+                15_000.0,
+            ],
+            "Asset_PnL": [
+                200_000.0,
+                2_000.0,
+                10_000.0,
+                250_000.0,
+                3_100.0,
+                600_000.0,
+                12_100.0,
+            ],
+            "Forex_PnL": [
+                0.0,
+                500.0,
+                2_000.0,
+                0.0,
+                900.0,
+                0.0,
+                2_900.0,
+            ],
+        }
+    )
+
+    res = aggregate_currency_analytics(df, default_currency_id="INR_INR").collect()
+    assert res.height == 1
+    row = res.to_dicts()[0]
+    assert row["MONTH_END_DATE"] == date(2026, 12, 31)
+    assert row["Foreign_Currency_Invested_Value"] == pytest.approx(46_000.0)
+    assert row["Total_Foreign_Currency_Exposure"] == pytest.approx(65_000.0)
+    assert row["Foreign_Currency_Unrealized_PL"] == pytest.approx(19_000.0)
+    assert row["Foreign_Currency_Asset_PnL"] == pytest.approx(15_200.0)
+    assert row["Foreign_Currency_Forex_PnL"] == pytest.approx(3_800.0)
+    # Cost-basis and P&L bridge
+    assert row["Total_Foreign_Currency_Exposure"] - row["Foreign_Currency_Invested_Value"] == (
+        pytest.approx(row["Foreign_Currency_Unrealized_PL"])
+    )
+    assert row["Foreign_Currency_Asset_PnL"] + row["Foreign_Currency_Forex_PnL"] == (
+        pytest.approx(row["Foreign_Currency_Unrealized_PL"])
+    )
+
+
+def test_inject_portfolio_market_values_preserves_null_ratios_and_missing_currency() -> None:
+    """CORE-01: Undefined foreign-exposure ratios and missing currency analytics stay Float64 null."""
+    from datetime import date
+
+    import polars as pl
+
+    from personal_finance_etl.domain.wealth.market_valuation import inject_portfolio_market_values
+
+    def _monthly_frame(month_end: date, total_assets: float, total_nw: float) -> pl.LazyFrame:
+        return pl.DataFrame(
+            {
+                "MONTH_END_DATE": [month_end],
+                "Total_Assets": [total_assets],
+                "Total_Net_Worth": [total_nw],
+                "Liquid_Assets": [total_assets],
+            }
+        ).lazy()
+
+    def _port_frame(closing_date: date, mkt_val: float, book_val: float) -> pl.DataFrame:
+        return pl.DataFrame(
+            {
+                "Closing_Date": [closing_date],
+                "Total_Current_Value": [mkt_val],
+                "Total_Invested_Value": [book_val],
+                "XIRR": [0.12],
+                "Unrealized_PL": [mkt_val - book_val],
+                "Asset_PnL": [mkt_val - book_val],
+                "Forex_PnL": [0.0],
+            }
+        )
+
+    def _curr_frame(closing_date: date, currency_id: str, mkt_val: float) -> pl.DataFrame:
+        return pl.DataFrame(
+            {
+                "Closing_Date": [closing_date],
+                "CURRENCY_ID": [currency_id],
+                "Total_Invested_Value": [mkt_val],
+                "Total_Current_Value": [mkt_val],
+                "Unrealized_PL": [0.0],
+                "Asset_PnL": [0.0],
+                "Forex_PnL": [0.0],
+            }
+        )
+
+    m_end = date(2026, 12, 31)
+    c_date = date(2026, 12, 5)
+
+    # 1. Foreign exposure > 100% of positive market net worth (45,000 / 30,000 = 1.5), unclamped
+    res_gt_100 = inject_portfolio_market_values(
+        _monthly_frame(m_end, total_assets=50_000.0, total_nw=15_000.0),
+        {
+            "df_f_investment_analytics_portfolio": _port_frame(c_date, 45_000.0, 30_000.0),
+            "df_f_investment_analytics_currency": _curr_frame(c_date, "INR_USD", 45_000.0),
+        },
+        default_currency_id="INR_INR",
+    ).collect()
+    assert res_gt_100["Total_Net_Worth_Market"][0] == pytest.approx(30_000.0)
+    assert res_gt_100["Foreign_Exposure_Pct"][0] == pytest.approx(1.5)
+    assert res_gt_100["Foreign_Exposure_of_Investments_Pct"][0] == pytest.approx(1.0)
+
+    # 2. Verified domestic-only portfolio (currency mart present, only INR_INR) -> known 0.0
+    res_domestic = inject_portfolio_market_values(
+        _monthly_frame(m_end, total_assets=100_000.0, total_nw=100_000.0),
+        {
+            "df_f_investment_analytics_portfolio": _port_frame(c_date, 50_000.0, 40_000.0),
+            "df_f_investment_analytics_currency": _curr_frame(c_date, "INR_INR", 50_000.0),
+        },
+        default_currency_id="INR_INR",
+    ).collect()
+    assert res_domestic["Foreign_Exposure_Pct"][0] == pytest.approx(0.0)
+    assert res_domestic["Foreign_Exposure_of_Investments_Pct"][0] == pytest.approx(0.0)
+
+    # 3. Zero or negative denominators -> typed Float64 null
+    res_nonpos = inject_portfolio_market_values(
+        _monthly_frame(m_end, total_assets=10_000.0, total_nw=-20_000.0),
+        {
+            "df_f_investment_analytics_portfolio": _port_frame(c_date, 0.0, 0.0),
+            "df_f_investment_analytics_currency": _curr_frame(c_date, "INR_USD", 0.0),
+        },
+        default_currency_id="INR_INR",
+    ).collect()
+    assert res_nonpos.schema["Foreign_Exposure_Pct"] == pl.Float64
+    assert res_nonpos.schema["Foreign_Exposure_of_Investments_Pct"] == pl.Float64
+    assert res_nonpos["Foreign_Exposure_Pct"][0] is None
+    assert res_nonpos["Foreign_Exposure_of_Investments_Pct"][0] is None
+
+    # 4. Absent currency analytics with investments present -> must not assert known zero
+    res_missing_curr = inject_portfolio_market_values(
+        _monthly_frame(m_end, total_assets=100_000.0, total_nw=100_000.0),
+        {
+            "df_f_investment_analytics_portfolio": _port_frame(c_date, 50_000.0, 40_000.0),
+        },
+        default_currency_id="INR_INR",
+    ).collect()
+    assert res_missing_curr.schema["Total_Foreign_Currency_Exposure"] == pl.Float64
+    assert res_missing_curr.schema["Foreign_Exposure_Pct"] == pl.Float64
+    assert res_missing_curr.schema["Foreign_Exposure_of_Investments_Pct"] == pl.Float64
+    assert res_missing_curr["Total_Foreign_Currency_Exposure"][0] is None
+    assert res_missing_curr["Foreign_Exposure_Pct"][0] is None
+    assert res_missing_curr["Foreign_Exposure_of_Investments_Pct"][0] is None
+
+    # 5. No-investment branch -> investment ratio is null; net-worth ratio is 0.0 iff NW > 0
+    res_no_inv_pos = inject_portfolio_market_values(
+        _monthly_frame(m_end, total_assets=50_000.0, total_nw=50_000.0),
+        {},
+        default_currency_id="INR_INR",
+    ).collect()
+    assert res_no_inv_pos["Foreign_Exposure_Pct"][0] == pytest.approx(0.0)
+    assert res_no_inv_pos.schema["Foreign_Exposure_of_Investments_Pct"] == pl.Float64
+    assert res_no_inv_pos["Foreign_Exposure_of_Investments_Pct"][0] is None
+
+    res_no_inv_neg = inject_portfolio_market_values(
+        _monthly_frame(m_end, total_assets=10_000.0, total_nw=-5_000.0),
+        {},
+        default_currency_id="INR_INR",
+    ).collect()
+    assert res_no_inv_neg.schema["Foreign_Exposure_Pct"] == pl.Float64
+    assert res_no_inv_neg["Foreign_Exposure_Pct"][0] is None
+    assert res_no_inv_neg["Foreign_Exposure_of_Investments_Pct"][0] is None
