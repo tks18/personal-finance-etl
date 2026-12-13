@@ -163,7 +163,182 @@ def test_tax_gold_consolidated_indicative_columns() -> None:
     assert by_subhead["Salary_Income"]["Total_Indicative_Tax_Liability"] == pytest.approx(30000.0)
     assert by_subhead["Salary_Income"]["Indicative_Net_Tax_Payable"] == pytest.approx(30000.0)
     assert by_subhead["Salary_Income"]["Total_Tax_Estimate_Complete"] is True
-    assert by_subhead["Equity_Listed_LTCG"]["Total_Indicative_Tax_Liability"] == pytest.approx(9750.0)
+    assert by_subhead["Equity_Listed_LTCG"]["Total_Indicative_Tax_Liability"] == pytest.approx(
+        9750.0
+    )
     assert by_subhead["TDS_Salary"]["Total_Indicative_Tax_Liability"] is None
     assert by_subhead["TDS_Salary"]["Indicative_Net_Tax_Payable"] == pytest.approx(-12000.0)
     assert by_subhead["TDS_Salary"]["Total_Tax_Estimate_Complete"] is None
+
+
+def test_portfolio_tax_if_sold_preserves_nulls_and_applicability(
+    mock_rules: FinancialRules,
+) -> None:
+    """CORE-02: Preserve typed nullable tax-if-sold estimates and distinguish non-applicable zeros."""
+    from datetime import date
+    from types import SimpleNamespace
+    from typing import Any
+
+    import polars as pl
+
+    from personal_finance_etl.application.investments.aggregation_service.service import (
+        PostProcessor,
+    )
+
+    processor = PostProcessor.__new__(PostProcessor)
+    processor.ctx = SimpleNamespace(rules=mock_rules)  # type: ignore[assignment]
+    build_portfolio_table = processor._build_portfolio_table  # pyright: ignore[reportPrivateUsage]
+
+    d = date(2026, 12, 5)
+    df_port = pl.DataFrame(
+        {
+            "Closing_Date": [d],
+            "Portfolio_XIRR": [0.12],
+            "Portfolio_After_Tax_XIRR": [0.10],
+            "Portfolio_BM_XIRR": [0.11],
+            "Portfolio_Active_Return": [0.01],
+            "Portfolio_Max_Drawdown": [-0.05],
+        }
+    )
+
+    def _make_lots(
+        rows: list[dict[str, object]], *, drop_cols: tuple[str, ...] = ()
+    ) -> pl.LazyFrame:
+        base_cols: dict[str, Any] = {
+            "Closing_Date": [d] * len(rows),
+            "ISIN": [f"ISIN{i}" for i in range(len(rows))],
+            "Quantity": [10.0] * len(rows),
+            "Buy_Value": [1000.0] * len(rows),
+            "Close_Value": [1500.0] * len(rows),
+            "Buy_Value_Local": [1000.0] * len(rows),
+            "Close_Value_Local": [1500.0] * len(rows),
+            "Asset_PnL": [500.0] * len(rows),
+            "Forex_PnL": [0.0] * len(rows),
+            "Unrealized_Gain": [500.0] * len(rows),
+            "Unrealized_Loss": [0.0] * len(rows),
+            "FY_Realized_Gain": [0.0] * len(rows),
+            "FY_Realized_Loss": [0.0] * len(rows),
+            "FY_Realized_Net_PnL": [0.0] * len(rows),
+        }
+        for key in ("Holding_Type", "Days_To_LTCG", "LTCG_Tax_If_Sold", "STCG_Tax_If_Sold"):
+            base_cols[key] = [r.get(key) for r in rows]
+        df = pl.DataFrame(base_cols).cast(
+            {
+                "Days_To_LTCG": pl.Int64,
+                "LTCG_Tax_If_Sold": pl.Float64,
+                "STCG_Tax_If_Sold": pl.Float64,
+            }
+        )
+        if drop_cols:
+            df = df.drop(list(drop_cols))
+        return df.lazy()
+
+    # 1. Known LTCG 100 + STCG 50 = 150
+    res_known = build_portfolio_table(
+        _make_lots(
+            [
+                {
+                    "Holding_Type": "LTCG",
+                    "Days_To_LTCG": 0,
+                    "LTCG_Tax_If_Sold": 100.0,
+                    "STCG_Tax_If_Sold": 0.0,
+                },
+                {
+                    "Holding_Type": "STCG",
+                    "Days_To_LTCG": 30,
+                    "LTCG_Tax_If_Sold": 0.0,
+                    "STCG_Tax_If_Sold": 50.0,
+                },
+            ]
+        ),
+        df_port,
+    ).collect()
+    assert res_known["LTCG_Tax_If_Sold"][0] == pytest.approx(100.0)
+    assert res_known["STCG_Tax_If_Sold"][0] == pytest.approx(50.0)
+    assert res_known["Total_Tax_If_Sold"][0] == pytest.approx(150.0)
+
+    # 2. Known zero + known zero = 0, even when non-applicable component on a lot is null
+    res_zero = build_portfolio_table(
+        _make_lots(
+            [
+                {
+                    "Holding_Type": "STCG",
+                    "Days_To_LTCG": 30,
+                    "LTCG_Tax_If_Sold": None,
+                    "STCG_Tax_If_Sold": 0.0,
+                },
+            ]
+        ),
+        df_port,
+    ).collect()
+    assert res_zero["LTCG_Tax_If_Sold"][0] == pytest.approx(0.0)
+    assert res_zero["STCG_Tax_If_Sold"][0] == pytest.approx(0.0)
+    assert res_zero["Total_Tax_If_Sold"][0] == pytest.approx(0.0)
+
+    # 3. Unknown applicable lot estimate -> affected component and total are Float64 null (no partial sum)
+    res_partial = build_portfolio_table(
+        _make_lots(
+            [
+                {
+                    "Holding_Type": "LTCG",
+                    "Days_To_LTCG": 0,
+                    "LTCG_Tax_If_Sold": 100.0,
+                    "STCG_Tax_If_Sold": 0.0,
+                },
+                {
+                    "Holding_Type": "LTCG",
+                    "Days_To_LTCG": 0,
+                    "LTCG_Tax_If_Sold": None,
+                    "STCG_Tax_If_Sold": 0.0,
+                },
+                {
+                    "Holding_Type": "STCG",
+                    "Days_To_LTCG": 30,
+                    "LTCG_Tax_If_Sold": 0.0,
+                    "STCG_Tax_If_Sold": 50.0,
+                },
+            ]
+        ),
+        df_port,
+    ).collect()
+    assert res_partial.schema["LTCG_Tax_If_Sold"] == pl.Float64
+    assert res_partial.schema["Total_Tax_If_Sold"] == pl.Float64
+    assert res_partial["LTCG_Tax_If_Sold"][0] is None
+    assert res_partial["STCG_Tax_If_Sold"][0] == pytest.approx(50.0)
+    assert res_partial["Total_Tax_If_Sold"][0] is None
+
+    # 4. Missing STCG_Tax_If_Sold column -> STCG and Total are Float64 null, LTCG preserved
+    res_missing_col = build_portfolio_table(
+        _make_lots(
+            [
+                {
+                    "Holding_Type": "LTCG",
+                    "Days_To_LTCG": 0,
+                    "LTCG_Tax_If_Sold": 100.0,
+                    "STCG_Tax_If_Sold": 0.0,
+                },
+            ],
+            drop_cols=("STCG_Tax_If_Sold",),
+        ),
+        df_port,
+    ).collect()
+    assert res_missing_col["LTCG_Tax_If_Sold"][0] == pytest.approx(100.0)
+    assert res_missing_col.schema["STCG_Tax_If_Sold"] == pl.Float64
+    assert res_missing_col.schema["Total_Tax_If_Sold"] == pl.Float64
+    assert res_missing_col["STCG_Tax_If_Sold"][0] is None
+    assert res_missing_col["Total_Tax_If_Sold"][0] is None
+
+    # 5. Verified empty portfolio -> 0 rows cleanly
+    empty_lots = _make_lots(
+        [
+            {
+                "Holding_Type": "LTCG",
+                "Days_To_LTCG": 0,
+                "LTCG_Tax_If_Sold": 0.0,
+                "STCG_Tax_If_Sold": 0.0,
+            }
+        ]
+    ).filter(pl.lit(False))
+    empty_port = df_port.filter(pl.lit(False))
+    res_empty = build_portfolio_table(empty_lots, empty_port).collect()
+    assert res_empty.height == 0

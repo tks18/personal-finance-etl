@@ -293,6 +293,7 @@ class PostProcessor:
                     "Is_Lagging_Benchmark",
                     "LTCG_Tax_If_Sold",
                     "STCG_Tax_If_Sold",
+                    "Holding_Type",
                     "Unrealized_LTCG",
                     "Unrealized_STCG",
                     "Unrealized_LTCL",
@@ -312,8 +313,16 @@ class PostProcessor:
                 pl.col("CAGR").first(),
                 pl.col("BM_CAGR").first(),
                 pl.col("Is_Lagging_Benchmark").first(),
-                pl.col("LTCG_Tax_If_Sold").sum(),
-                pl.col("STCG_Tax_If_Sold").sum(),
+                self._tax_if_sold_component_expr(
+                    "LTCG_Tax_If_Sold",
+                    "STCG",
+                    {"LTCG_Tax_If_Sold", "Holding_Type"},
+                ),
+                self._tax_if_sold_component_expr(
+                    "STCG_Tax_If_Sold",
+                    "LTCG",
+                    {"STCG_Tax_If_Sold", "Holding_Type"},
+                ),
                 pl.col("Unrealized_LTCG").sum(),
                 pl.col("Unrealized_STCG").sum(),
                 pl.col("Unrealized_LTCL").sum(),
@@ -363,6 +372,31 @@ class PostProcessor:
                 groups["currency"], ["Closing_Date", "CURRENCY_ID"], "CURRENCY_ID"
             ),
         }
+
+    @staticmethod
+    def _tax_if_sold_component_expr(
+        col_name: str,
+        non_applicable_holding_type: str,
+        schema_names: set[str],
+    ) -> pl.Expr:
+        """Aggregate a lot-level tax-if-sold component without masking missing estimates."""
+        if col_name not in schema_names:
+            return pl.lit(None, dtype=pl.Float64).alias(col_name)
+
+        applicable = (
+            pl.col("Holding_Type").fill_null("") != non_applicable_holding_type
+            if "Holding_Type" in schema_names
+            else pl.lit(True)
+        )
+        missing_applicable_count = (applicable & pl.col(col_name).is_null()).sum()
+        known_sum = pl.when(applicable).then(pl.col(col_name)).otherwise(0.0).sum().fill_null(0.0)
+        return (
+            pl.when(missing_applicable_count == 0)
+            .then(known_sum)
+            .otherwise(pl.lit(None, dtype=pl.Float64))
+            .cast(pl.Float64)
+            .alias(col_name)
+        )
 
     def _build_portfolio_table(
         self,
@@ -480,34 +514,29 @@ class PostProcessor:
                 pl.lit(0.0).alias("LTCG_Mature_Value"),
             )
 
-        if "LTCG_Tax_If_Sold" in schema_names and "STCG_Tax_If_Sold" in schema_names:
-            tax_exposure = (
-                lazy_df_agg.group_by("Closing_Date")
-                .agg(
-                    pl.col("LTCG_Tax_If_Sold").sum().fill_null(0.0).alias("LTCG_Tax_If_Sold"),
-                    pl.col("STCG_Tax_If_Sold").sum().fill_null(0.0).alias("STCG_Tax_If_Sold"),
-                )
-                .with_columns(
-                    (pl.col("LTCG_Tax_If_Sold") + pl.col("STCG_Tax_If_Sold")).alias(
-                        "Total_Tax_If_Sold"
-                    )
-                )
+        tax_exposure = (
+            lazy_df_agg.group_by("Closing_Date")
+            .agg(
+                self._tax_if_sold_component_expr("LTCG_Tax_If_Sold", "STCG", schema_names),
+                self._tax_if_sold_component_expr("STCG_Tax_If_Sold", "LTCG", schema_names),
             )
-        else:
-            tax_exposure = base_port.select("Closing_Date").with_columns(
-                pl.lit(0.0).alias("LTCG_Tax_If_Sold"),
-                pl.lit(0.0).alias("STCG_Tax_If_Sold"),
-                pl.lit(0.0).alias("Total_Tax_If_Sold"),
+            .with_columns(
+                pl.when(
+                    pl.col("LTCG_Tax_If_Sold").is_not_null()
+                    & pl.col("STCG_Tax_If_Sold").is_not_null()
+                )
+                .then(pl.col("LTCG_Tax_If_Sold") + pl.col("STCG_Tax_If_Sold"))
+                .otherwise(pl.lit(None, dtype=pl.Float64))
+                .cast(pl.Float64)
+                .alias("Total_Tax_If_Sold")
             )
+        )
 
         return (
             base_port.join(concentration, on=["Closing_Date"], how="left")
             .join(ltcg_ladder, on=["Closing_Date"], how="left")
             .join(tax_exposure, on=["Closing_Date"], how="left")
             .with_columns(
-                pl.col("LTCG_Tax_If_Sold").fill_null(0.0),
-                pl.col("STCG_Tax_If_Sold").fill_null(0.0),
-                pl.col("Total_Tax_If_Sold").fill_null(0.0),
                 pl.col("Top1_Holding_Weight").fill_null(0.0),
                 pl.col("Top5_Holdings_Weight").fill_null(0.0),
                 pl.col("Top10_Holdings_Weight").fill_null(0.0),
