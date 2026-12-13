@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [12.3.5](https://github.com/tks18/personal-finance-etl/compare/12.3.4...12.3.5) (2026-12-13)
+
+
+### Docs 📃
+
+* add patch fixes ([4edfffd](https://github.com/tks18/personal-finance-etl/commit/4edfffd5e9b59b041635264a4b0e87aa74178a58))
+
+
+### Bug Fixes 🛠
+
+* **investments:** preserve null tax-if-sold estimates in portfolio table ([0c9aa91](https://github.com/tks18/personal-finance-etl/commit/0c9aa916ea17700ef080f357cef3a1ca40bbc5ff))
+* **wealth:** preserve null foreign-exposure ratios and add FX tests ([2b291db](https://github.com/tks18/personal-finance-etl/commit/2b291db083777df22c965233d3211a5576e39a51))
+
+
+### Others 🔧
+
+* **docs:** remove resolved patches checklist ([59bd2c1](https://github.com/tks18/personal-finance-etl/commit/59bd2c1ef9dabd91536223e73bd664edf0733119))
+
 ### [12.3.4](https://github.com/tks18/personal-finance-etl/compare/12.3.3...12.3.4) (2026-12-10)
 
 

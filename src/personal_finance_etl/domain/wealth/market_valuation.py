@@ -142,11 +142,30 @@ def inject_portfolio_market_values(
             )
         else:
             lf_inv_port_agg = lf_inv_port_agg.with_columns(
-                pl.lit(0.0).alias("Foreign_Currency_Invested_Value"),
-                pl.lit(0.0).alias("Total_Foreign_Currency_Exposure"),
-                pl.lit(0.0).alias("Foreign_Currency_Unrealized_PL"),
-                pl.lit(0.0).alias("Foreign_Currency_Asset_PnL"),
-                pl.lit(0.0).alias("Foreign_Currency_Forex_PnL"),
+                pl.lit(None, dtype=pl.Float64).alias("Foreign_Currency_Invested_Value"),
+                pl.lit(None, dtype=pl.Float64).alias("Total_Foreign_Currency_Exposure"),
+                pl.lit(None, dtype=pl.Float64).alias("Foreign_Currency_Unrealized_PL"),
+                pl.lit(None, dtype=pl.Float64).alias("Foreign_Currency_Asset_PnL"),
+                pl.lit(None, dtype=pl.Float64).alias("Foreign_Currency_Forex_PnL"),
+            )
+
+        fill_cols: list[pl.Expr] = [
+            pl.col("Closing_Investment_Market_Value").fill_null(0.0),
+            pl.col("Closing_Investment_Book_Value").fill_null(0.0),
+            pl.col("Closing_Investment_XIRR").fill_null(0.0),
+            pl.col("Closing_Unrealized_PL").fill_null(0.0),
+            pl.col("Closing_Asset_PnL").fill_null(0.0),
+            pl.col("Closing_Forex_PnL").fill_null(0.0),
+        ]
+        if df_inv_curr is not None:
+            fill_cols.extend(
+                [
+                    pl.col("Foreign_Currency_Invested_Value").fill_null(0.0),
+                    pl.col("Total_Foreign_Currency_Exposure").fill_null(0.0),
+                    pl.col("Foreign_Currency_Unrealized_PL").fill_null(0.0),
+                    pl.col("Foreign_Currency_Asset_PnL").fill_null(0.0),
+                    pl.col("Foreign_Currency_Forex_PnL").fill_null(0.0),
+                ]
             )
 
         return (
@@ -155,19 +174,7 @@ def inject_portfolio_market_values(
                 on="MONTH_END_DATE",
                 how="left",
             )
-            .with_columns(
-                pl.col("Closing_Investment_Market_Value").fill_null(0.0),
-                pl.col("Closing_Investment_Book_Value").fill_null(0.0),
-                pl.col("Closing_Investment_XIRR").fill_null(0.0),
-                pl.col("Closing_Unrealized_PL").fill_null(0.0),
-                pl.col("Closing_Asset_PnL").fill_null(0.0),
-                pl.col("Closing_Forex_PnL").fill_null(0.0),
-                pl.col("Foreign_Currency_Invested_Value").fill_null(0.0),
-                pl.col("Total_Foreign_Currency_Exposure").fill_null(0.0),
-                pl.col("Foreign_Currency_Unrealized_PL").fill_null(0.0),
-                pl.col("Foreign_Currency_Asset_PnL").fill_null(0.0),
-                pl.col("Foreign_Currency_Forex_PnL").fill_null(0.0),
-            )
+            .with_columns(fill_cols)
             .with_columns(
                 pl.when(pl.col("Closing_Investment_Book_Value") > 0)
                 .then(
@@ -197,14 +204,16 @@ def inject_portfolio_market_values(
             .with_columns(
                 pl.when(pl.col("Total_Net_Worth_Market") > 0)
                 .then(pl.col("Total_Foreign_Currency_Exposure") / pl.col("Total_Net_Worth_Market"))
-                .otherwise(0.0)
+                .otherwise(pl.lit(None, dtype=pl.Float64))
+                .cast(pl.Float64)
                 .alias("Foreign_Exposure_Pct"),
                 pl.when(pl.col("Closing_Investment_Market_Value") > 0)
                 .then(
                     pl.col("Total_Foreign_Currency_Exposure")
                     / pl.col("Closing_Investment_Market_Value")
                 )
-                .otherwise(0.0)
+                .otherwise(pl.lit(None, dtype=pl.Float64))
+                .cast(pl.Float64)
                 .alias("Foreign_Exposure_of_Investments_Pct"),
             )
         )
@@ -224,6 +233,10 @@ def inject_portfolio_market_values(
         pl.lit(0.0).alias("Foreign_Currency_Unrealized_PL"),
         pl.lit(0.0).alias("Foreign_Currency_Asset_PnL"),
         pl.lit(0.0).alias("Foreign_Currency_Forex_PnL"),
-        pl.lit(0.0).alias("Foreign_Exposure_Pct"),
-        pl.lit(0.0).alias("Foreign_Exposure_of_Investments_Pct"),
+        pl.when(pl.col("Total_Net_Worth") > 0)
+        .then(0.0)
+        .otherwise(pl.lit(None, dtype=pl.Float64))
+        .cast(pl.Float64)
+        .alias("Foreign_Exposure_Pct"),
+        pl.lit(None, dtype=pl.Float64).alias("Foreign_Exposure_of_Investments_Pct"),
     )
