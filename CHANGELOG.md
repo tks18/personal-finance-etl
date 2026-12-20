@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [13.0.0](https://github.com/tks18/personal-finance-etl/compare/12.3.5...13.0.0) (2026-12-20)
+
+
+### Features 🔥
+
+* **branding:** add author attribution footer and maintenance notice ([ee0d20d](https://github.com/tks18/personal-finance-etl/commit/ee0d20db0110cd0eae250fd3457fdcedd4cd6662))
+
+
+### Docs 📃
+
+* update readme for the stable maintenance release ([a6ec7b8](https://github.com/tks18/personal-finance-etl/commit/a6ec7b896e3a203ab1fcce9ef63e85c6b83a4e7d))
+
 ### [12.3.5](https://github.com/tks18/personal-finance-etl/compare/12.3.4...12.3.5) (2026-12-13)
 
 

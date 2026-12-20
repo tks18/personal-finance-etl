@@ -19,7 +19,6 @@ Does not own
 from __future__ import annotations
 
 import argparse
-import importlib.metadata
 import sys
 import time
 
@@ -42,6 +41,11 @@ from personal_finance_etl.contracts.observability import (
     EventCode,
     ObservabilityEvent,
 )
+from personal_finance_etl.presentation.branding import (
+    AUTHOR_DISPLAY,
+    AUTHOR_URL,
+    get_app_version,
+)
 from personal_finance_etl.presentation.observability import RichNarrativeSink
 
 __all__ = ["LOGO", "EngineStatus", "get_file_interactive", "main_cli", "print_bootloader"]
@@ -49,10 +53,7 @@ __all__ = ["LOGO", "EngineStatus", "get_file_interactive", "main_cli", "print_bo
 # Canonical status type export
 EngineStatus = ObservabilityEvent
 
-try:
-    __version__ = importlib.metadata.version("personal-finance-etl")
-except importlib.metadata.PackageNotFoundError:
-    __version__ = "unknown"
+__version__ = get_app_version()
 
 if sys.platform == "win32":
     try:
@@ -76,6 +77,7 @@ LOGO = f"""
 ╚═╝     ╚═╝     ╚══════╝   ╚═╝   ╚══════╝
 [/bold cyan]
 [bold bright_black]PFETL · LOCAL-FIRST FINANCIAL SYSTEMS PLATFORM v{__version__}[/bold bright_black]
+[dim]by {AUTHOR_DISPLAY} · {AUTHOR_URL}[/dim]
 """
 
 
@@ -289,6 +291,7 @@ def _handle_info(args: argparse.Namespace) -> None:
     env_table.add_column("Attribute", style="bold")
     env_table.add_column("Value", style="cyan")
     env_table.add_row("PFETL Version", info.version)
+    env_table.add_row("Author", f"{AUTHOR_DISPLAY} ({AUTHOR_URL})")
     env_table.add_row("Python Version", info.python_version)
     env_table.add_row("Platform", info.platform)
     env_table.add_row("Executable", info.executable)
