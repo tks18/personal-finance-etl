@@ -18,6 +18,10 @@
   <img src="https://img.shields.io/badge/Desktop-CustomTkinter-1E293B" alt="CustomTkinter">
 </p>
 
+<p align="center">
+  <em>Status: Feature-complete · Maintenance mode (bug fixes &amp; dependency updates only).</em>
+</p>
+
 ---
 
 ## What's the vibe?
@@ -170,6 +174,6 @@ uv run pylint src tests
 
 ## Author & License
 
-Built by **Shan TK (me)** — check out the companion UI at **[PFETL Analytics Studio](https://github.com/tks18/pfetl-analytics-studio)** ([PyPI](https://pypi.org/project/pfetl-analytics-studio/)).
+Built by **[shan.tk (Sudharshan TK)](https://github.com/tks18)** — check out the companion UI at **[PFETL Analytics Studio](https://github.com/tks18/pfetl-analytics-studio)** ([PyPI](https://pypi.org/project/pfetl-analytics-studio/)).
 
 Licensed under the **GNU General Public License v3.0 or later (GPL-3.0-or-later)**. See [LICENSE](LICENSE).

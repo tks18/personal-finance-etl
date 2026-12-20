@@ -16,6 +16,7 @@ Does not own
 from __future__ import annotations
 
 import os
+import webbrowser
 
 # Exception TYP-003 [THIRD_PARTY_TYPING_GAP]: customtkinter lacks py.typed marker and complete stubs
 import customtkinter as ctk  # type: ignore[import-untyped]
@@ -24,6 +25,11 @@ from PIL import Image
 from personal_finance_etl.bootstrap.container import ServiceContainer
 from personal_finance_etl.contracts.observability import ObservabilityEvent
 from personal_finance_etl.infrastructure.filesystem.paths import resource_path
+from personal_finance_etl.presentation.branding import (
+    AUTHOR_DISPLAY,
+    AUTHOR_URL,
+    get_app_version,
+)
 from personal_finance_etl.presentation.desktop.configuration_tab import ConfigurationTab
 from personal_finance_etl.presentation.desktop.financial_rules_tab import FinancialRulesTab
 from personal_finance_etl.presentation.desktop.logs_tab import LogsTab
@@ -79,12 +85,14 @@ class DesktopApp(ctk.CTk):  # type: ignore[misc]
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(0, weight=0)  # Top Navigation Header
         self.grid_rowconfigure(1, weight=1)  # Tab Content Area
+        self.grid_rowconfigure(2, weight=0)  # Subtle Attribution Footer
 
         self.tab_buttons: dict[str, ctk.CTkButton] = {}
         self.active_tab_id: str = "run"
 
         self._build_top_header()
         self._build_content_views()
+        self._build_footer()
         self._setup_shortcuts()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -201,6 +209,47 @@ class DesktopApp(ctk.CTk):  # type: ignore[misc]
 
         # Display initial tab
         self.run_tab.grid(row=0, column=0, sticky="nsew")
+
+    def _build_footer(self) -> None:
+        """Construct a slim persistent footer with version and clickable author attribution."""
+        footer = ctk.CTkFrame(self, fg_color="#0A0E17", height=24, corner_radius=0)
+        footer.grid(row=2, column=0, sticky="ew")
+        footer.grid_propagate(False)
+        footer.grid_columnconfigure(0, weight=1)
+        footer.grid_columnconfigure(1, weight=0)
+
+        top_divider = ctk.CTkFrame(footer, fg_color="#1E293B", height=1, corner_radius=0)
+        top_divider.place(relx=0, rely=0, relwidth=1)
+
+        version_str = get_app_version()
+        ctk.CTkLabel(
+            footer,
+            text=f"v{version_str}",
+            font=ctk.CTkFont(family="Segoe UI", size=10),
+            text_color="#64748B",
+        ).grid(row=0, column=0, padx=(16, 8), pady=(3, 2), sticky="w")
+
+        author_frame = ctk.CTkFrame(footer, fg_color="transparent")
+        author_frame.grid(row=0, column=1, padx=(8, 16), pady=(3, 2), sticky="e")
+
+        ctk.CTkLabel(
+            author_frame,
+            text="Built by ",
+            font=ctk.CTkFont(family="Segoe UI", size=10),
+            text_color="#475569",
+        ).pack(side="left")
+
+        author_link = ctk.CTkLabel(
+            author_frame,
+            text=AUTHOR_DISPLAY,
+            font=ctk.CTkFont(family="Segoe UI", size=10),
+            text_color="#64748B",
+            cursor="hand2",
+        )
+        author_link.pack(side="left")
+        author_link.bind("<Button-1>", lambda _event: webbrowser.open(AUTHOR_URL))
+        author_link.bind("<Enter>", lambda _event: author_link.configure(text_color="#38BDF8"))
+        author_link.bind("<Leave>", lambda _event: author_link.configure(text_color="#64748B"))
 
     def _on_pipeline_status_batch(self, events: list[ObservabilityEvent]) -> None:
         """Forward real-time status batch to logs tab if instantiated."""

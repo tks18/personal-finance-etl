@@ -28,6 +28,7 @@ from personal_finance_etl.application.operator import (
     SystemInfo,
     SystemStatus,
 )
+from personal_finance_etl.presentation.branding import AUTHOR_DISPLAY, REPO_URL
 from personal_finance_etl.presentation.desktop.background_tasks import get_background_runner
 from personal_finance_etl.presentation.desktop.state import AppState, OperationState
 from personal_finance_etl.presentation.desktop.theme import Color
@@ -510,6 +511,7 @@ class SystemTab(ctk.CTkFrame):  # type: ignore[misc]
 
         meta_rows = [
             ("PFETL Version:", f"{info.version} (Python {info.python_version} on {info.platform})"),
+            ("Author:", f"{AUTHOR_DISPLAY} · {REPO_URL}"),
             ("Executable:", info.executable),
             ("Active Config TOML:", info.config_path or "None"),
             ("Active Rules TOML:", info.rules_path or "None"),
