@@ -562,17 +562,24 @@ class Settings(BaseModel):
 
         anchored = (source_path.parent / raw_path).resolve()
         legacy_cwd = (Path.cwd() / raw_path).resolve()
-        if (
-            anchored != legacy_cwd
-            and self._has_candidate_db_files(anchored)
-            and self._has_candidate_db_files(legacy_cwd)
-        ):
-            raise ValueError(
-                "Ambiguous relative database.target_db_base_path: both the settings-anchored "
-                f"directory ('{anchored}') and the working-directory-relative directory "
-                f"('{legacy_cwd}') contain PFETL database files. Pin an explicit absolute path "
-                "in database.target_db_base_path before continuing."
-            )
+        if anchored != legacy_cwd:
+            has_anchored = self._has_candidate_db_files(anchored)
+            has_legacy = self._has_candidate_db_files(legacy_cwd)
+            if has_anchored and has_legacy:
+                raise ValueError(
+                    "Ambiguous relative database.target_db_base_path: both the settings-anchored "
+                    f"directory ('{anchored}') and the working-directory-relative directory "
+                    f"('{legacy_cwd}') contain PFETL database files. Pin an explicit absolute path "
+                    "in database.target_db_base_path before continuing."
+                )
+            if has_legacy and not has_anchored:
+                raise ValueError(
+                    "Existing PFETL database files were found only at the legacy "
+                    f"working-directory-relative path ('{legacy_cwd}'), while the settings-anchored "
+                    f"directory ('{anchored}') has none. Refusing to silently create a new "
+                    "warehouse. Pin an explicit absolute path in database.target_db_base_path "
+                    "before continuing."
+                )
         return os.fspath(anchored)
 
     @property
