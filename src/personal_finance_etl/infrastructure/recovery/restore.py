@@ -3,26 +3,28 @@
 Owns
 ----
 - SnapshotRestorer: Atomically restores SQLite and DuckDB database pairs from a snapshot zip archive.
-- Archive safety, member uniqueness, and path traversal validation.
-- Rollback preservation guaranteeing the active database pair remains intact on failure.
+- Archive safety, member uniqueness, zero-length rejection, and path traversal validation.
+- PFETL-specific schema anchor and publication-identity validation on staged copies.
+- Durable swap journal, caller-owned move tracking, and rollback verification.
 
 Does not own
 -------------
 - Snapshot archive creation (owned by infrastructure.recovery.backup).
-- Database integrity checks (owned by infrastructure.recovery.backup).
+- Shared database validation rules (owned by infrastructure.recovery.validation).
 - Recovery workflow orchestration (owned by application.recovery).
 """
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
-import sqlite3
 import stat
 import tempfile
+import uuid
 import zipfile
+from datetime import UTC, datetime
 
-import duckdb
 from filelock import FileLock, Timeout
 
 from personal_finance_etl.contracts.recovery import (
@@ -30,14 +32,21 @@ from personal_finance_etl.contracts.recovery import (
     RestoreOutcome,
     RestoreResult,
 )
-from personal_finance_etl.infrastructure.filesystem.paths import get_temp_dir
 from personal_finance_etl.infrastructure.observability.diagnostics import (
     get_observability_diagnostics,
+)
+from personal_finance_etl.infrastructure.recovery.validation import (
+    validate_candidate_pair,
+    validate_duckdb_candidate,
+    validate_sqlite_candidate,
 )
 
 diagnostics = get_observability_diagnostics("personal_finance_etl.recovery.restore")
 
 __all__ = ["SnapshotRestorer"]
+
+JOURNAL_PREFIX = ".pfetl_restore_journal."
+JOURNAL_SUFFIX = ".json"
 
 
 class SnapshotRestorer:
@@ -65,40 +74,13 @@ class SnapshotRestorer:
 
     @staticmethod
     def _validate_sqlite(db_path: str) -> None:
-        """Verify structural integrity of an extracted SQLite database copy.
-
-        Parameters
-        ----------
-        db_path : str
-            Filesystem path to the SQLite file.
-
-        Raises
-        ------
-        ValueError
-            If SQLite integrity check returns any result other than 'ok'.
-        """
-        connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-        try:
-            result = connection.execute("PRAGMA integrity_check").fetchone()
-            if not result or result[0] != "ok":
-                raise ValueError(f"Snapshot SQLite integrity check failed: {result!r}")
-        finally:
-            connection.close()
+        """Verify structural integrity and PFETL schema anchors of a staged SQLite copy."""
+        validate_sqlite_candidate(db_path)
 
     @staticmethod
     def _validate_duckdb(db_path: str) -> None:
-        """Open and checkpoint an extracted copy before production files are touched.
-
-        Parameters
-        ----------
-        db_path : str
-            Filesystem path to the DuckDB file.
-        """
-        connection = duckdb.connect(db_path)
-        try:
-            connection.execute("CHECKPOINT")
-        finally:
-            connection.close()
+        """Verify PFETL schemas and checkpoint an extracted DuckDB copy before swap."""
+        validate_duckdb_candidate(db_path, checkpoint=True)
 
     @staticmethod
     def _validate_archive_members(
@@ -106,22 +88,7 @@ class SnapshotRestorer:
         required_names: set[str],
         allowed_names: set[str],
     ) -> None:
-        """Validate safety, uniqueness, and completeness of zip archive members.
-
-        Parameters
-        ----------
-        members : list[zipfile.ZipInfo]
-            List of zip member metadata objects.
-        required_names : set[str]
-            Set of mandatory filenames expected in the archive.
-        allowed_names : set[str]
-            Set of all allowed filenames in the archive.
-
-        Raises
-        ------
-        ValueError
-            If validation checks fail.
-        """
+        """Validate safety, uniqueness, non-zero size, and completeness of zip archive members."""
         names = [item.filename.replace("\\", "/") for item in members]
         member_names = set(names)
 
@@ -142,6 +109,17 @@ class SnapshotRestorer:
         if symlinks:
             raise ValueError("Invalid coordinated snapshot: symbolic links are not allowed.")
 
+        zero_length = [
+            item.filename
+            for item in members
+            if item.filename in required_names and item.file_size == 0
+        ]
+        if zero_length:
+            raise ValueError(
+                f"Invalid coordinated snapshot: zero-length required member(s): "
+                f"{', '.join(sorted(zero_length))}"
+            )
+
         missing = required_names - member_names
         if missing:
             raise ValueError(
@@ -154,20 +132,32 @@ class SnapshotRestorer:
                 f"Invalid coordinated snapshot. Unexpected file(s): {', '.join(sorted(unexpected))}"
             )
 
+    def _find_unresolved_journals(self) -> list[str]:
+        """Return any unresolved restore journal files present in base_path."""
+        if not os.path.isdir(self.base_path):
+            return []
+        return sorted(
+            os.path.join(self.base_path, name)
+            for name in os.listdir(self.base_path)
+            if name.startswith(JOURNAL_PREFIX) and name.endswith(JOURNAL_SUFFIX)
+        )
+
+    @staticmethod
+    def _write_journal(journal_path: str, payload: dict[str, object]) -> None:
+        """Persist restore journal state atomically."""
+        tmp_path = f"{journal_path}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=2, sort_keys=True)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, journal_path)
+
     def _validate_and_extract_archive(
         self,
         zip_path: str,
         temp_extract_dir: str,
     ) -> None:
-        """Validate archive structure, member security, file integrity, and extract to temp directory.
-
-        Parameters
-        ----------
-        zip_path : str
-            Filesystem path to the zip archive.
-        temp_extract_dir : str
-            Destination directory for extracted databases.
-        """
+        """Validate archive structure, member security, pair coherence, and extract to temp directory."""
         required_names = {os.path.basename(self.sqlite_path), os.path.basename(self.duckdb_path)}
         duckdb_wal_name = os.path.basename(self.duckdb_path) + ".wal"
         allowed_names = required_names | {duckdb_wal_name}
@@ -185,53 +175,73 @@ class SnapshotRestorer:
         extracted_sqlite = os.path.join(temp_extract_dir, os.path.basename(self.sqlite_path))
         extracted_duckdb = os.path.join(temp_extract_dir, os.path.basename(self.duckdb_path))
 
-        self._validate_sqlite(extracted_sqlite)
-        self._validate_duckdb(extracted_duckdb)
+        validate_candidate_pair(
+            extracted_sqlite,
+            extracted_duckdb,
+            checkpoint=True,
+            reject_recovery_required=True,
+            allow_legacy=True,
+        )
 
     @staticmethod
-    def _backup_active_files(active_paths: list[str]) -> list[tuple[str, str]]:
-        """Rename active files to .restore_bak copies for rollback protection.
-
-        Parameters
-        ----------
-        active_paths : list[str]
-            Active database file paths to back up.
-
-        Returns
-        -------
-        list[tuple[str, str]]
-            Pairs of (original_path, backup_path).
-        """
-        backed_up: list[tuple[str, str]] = []
+    def _backup_active_files(
+        active_paths: list[str],
+        op_id: str,
+        backed_up_files: list[tuple[str, str]],
+        journal_path: str | None = None,
+        journal_state: dict[str, object] | None = None,
+    ) -> list[tuple[str, str]]:
+        """Rename active files to unique operation-specific backup copies, recording moves in-place."""
         for original_path in active_paths:
             if not os.path.exists(original_path):
                 continue
-            backup_path = original_path + ".restore_bak"
+            backup_path = f"{original_path}.restore_bak.{op_id}"
             if os.path.exists(backup_path):
-                os.remove(backup_path)
+                raise FileExistsError(
+                    f"Refusing to overwrite existing restore backup file: {backup_path}"
+                )
             os.replace(original_path, backup_path)
-            backed_up.append((original_path, backup_path))
-        return backed_up
+            backed_up_files.append((original_path, backup_path))
+            if journal_path is not None and journal_state is not None:
+                journal_state["backed_up_files"] = [
+                    {"original": orig, "backup": bak} for orig, bak in backed_up_files
+                ]
+                SnapshotRestorer._write_journal(journal_path, journal_state)
+        return backed_up_files
+
+    @staticmethod
+    def _verify_original_state(
+        active_paths: list[str],
+        originally_existing: set[str],
+        backed_up_files: list[tuple[str, str]],
+    ) -> bool:
+        """Verify that every originally existing active file is restored and no backup remains stranded."""
+        for path in originally_existing:
+            if not os.path.exists(path):
+                diagnostics.critical("Rollback verification failed: missing original file %s", path)
+                return False
+        for path in active_paths:
+            if path not in originally_existing and os.path.exists(path):
+                diagnostics.critical(
+                    "Rollback verification failed: unexpected newly created file %s remains", path
+                )
+                return False
+        for _, backup_path in backed_up_files:
+            if os.path.exists(backup_path):
+                diagnostics.critical(
+                    "Rollback verification failed: backup file %s still exists", backup_path
+                )
+                return False
+        return True
 
     @staticmethod
     def _rollback_active_files(
         backed_up_files: list[tuple[str, str]],
         installed_paths: list[str],
+        active_paths: list[str] | None = None,
+        originally_existing: set[str] | None = None,
     ) -> bool:
-        """Roll back partially installed files to intact previous states.
-
-        Parameters
-        ----------
-        backed_up_files : list[tuple[str, str]]
-            Original backup mappings.
-        installed_paths : list[str]
-            Files moved into production before failure.
-
-        Returns
-        -------
-        bool
-            True if rollback succeeded cleanly; False otherwise.
-        """
+        """Roll back partially installed files and verify original state."""
         try:
             for installed_path in reversed(installed_paths):
                 if os.path.exists(installed_path):
@@ -242,6 +252,11 @@ class SnapshotRestorer:
                     if os.path.exists(original_path):
                         os.remove(original_path)
                     os.replace(backup_path, original_path)
+
+            if active_paths is not None and originally_existing is not None:
+                return SnapshotRestorer._verify_original_state(
+                    active_paths, originally_existing, backed_up_files
+                )
             return True
         except Exception as rb_err:
             diagnostics.critical("RESTORE CRITICAL ERROR: Rollback failed: %s", rb_err)
@@ -249,13 +264,7 @@ class SnapshotRestorer:
 
     @staticmethod
     def _cleanup_restore_backups(backed_up_files: list[tuple[str, str]]) -> None:
-        """Remove .restore_bak temporary recovery copies after successful install.
-
-        Parameters
-        ----------
-        backed_up_files : list[tuple[str, str]]
-            Pairs of (original_path, backup_path).
-        """
+        """Remove operation-specific temporary recovery copies after verified install."""
         for _, backup_path in backed_up_files:
             try:
                 if os.path.exists(backup_path):
@@ -270,19 +279,15 @@ class SnapshotRestorer:
     def _install_restored_databases(
         self,
         temp_extract_dir: str,
+        op_id: str | None = None,
+        journal_path: str | None = None,
     ) -> tuple[bool, str | None, bool]:
-        """Atomically swap current databases with extracted backup files, with full rollback on failure.
+        """Atomically swap current databases with staged copies, keeping durable move records."""
+        active_op_id = op_id or uuid.uuid4().hex
+        active_journal_path = journal_path or os.path.join(
+            self.base_path, f"{JOURNAL_PREFIX}{active_op_id}{JOURNAL_SUFFIX}"
+        )
 
-        Parameters
-        ----------
-        temp_extract_dir : str
-            Directory containing extracted validated database files.
-
-        Returns
-        -------
-        tuple[bool, str | None, bool]
-            (success, error_message, rollback_success).
-        """
         duckdb_wal_name = os.path.basename(self.duckdb_path) + ".wal"
         restore_names = [os.path.basename(self.sqlite_path), os.path.basename(self.duckdb_path)]
         if os.path.isfile(os.path.join(temp_extract_dir, duckdb_wal_name)):
@@ -295,38 +300,108 @@ class SnapshotRestorer:
             self.duckdb_path,
             self.duckdb_path + ".wal",
         ]
+        originally_existing = {p for p in active_paths if os.path.exists(p)}
         backed_up_files: list[tuple[str, str]] = []
         installed_paths: list[str] = []
 
+        journal_state: dict[str, object] = {
+            "op_id": active_op_id,
+            "created_at": datetime.now(UTC).isoformat(),
+            "status": "PLANNED",
+            "planned_moves": [
+                {
+                    "original": os.path.join(self.base_path, name),
+                    "staged": os.path.join(temp_extract_dir, name),
+                    "backup": f"{os.path.join(self.base_path, name)}.restore_bak.{active_op_id}",
+                }
+                for name in restore_names
+            ],
+            "originally_existing": sorted(originally_existing),
+            "backed_up_files": [],
+            "installed_paths": [],
+        }
+
         try:
-            backed_up_files = self._backup_active_files(active_paths)
+            self._write_journal(active_journal_path, journal_state)
+            journal_state["status"] = "BACKING_UP"
+            self._write_journal(active_journal_path, journal_state)
+
+            self._backup_active_files(
+                active_paths,
+                active_op_id,
+                backed_up_files,
+                journal_path=active_journal_path,
+                journal_state=journal_state,
+            )
+
+            journal_state["status"] = "INSTALLING"
+            self._write_journal(active_journal_path, journal_state)
+
             for name in restore_names:
                 src = os.path.join(temp_extract_dir, name)
                 dst = os.path.join(self.base_path, name)
-                shutil.move(src, dst)
+                os.replace(src, dst)
                 installed_paths.append(dst)
+                journal_state["installed_paths"] = list(installed_paths)
+                self._write_journal(active_journal_path, journal_state)
+
+            journal_state["status"] = "VALIDATING"
+            self._write_journal(active_journal_path, journal_state)
+
+            validate_candidate_pair(
+                self.sqlite_path,
+                self.duckdb_path,
+                checkpoint=False,
+                reject_recovery_required=True,
+                allow_legacy=True,
+            )
         except Exception as install_err:
-            rollback_ok = self._rollback_active_files(backed_up_files, installed_paths)
+            rollback_ok = self._rollback_active_files(
+                backed_up_files,
+                installed_paths,
+                active_paths=active_paths,
+                originally_existing=originally_existing,
+            )
+            journal_state["status"] = "ROLLED_BACK" if rollback_ok else "INSPECTION_REQUIRED"
+            journal_state["error_message"] = str(install_err)
+            try:
+                self._write_journal(active_journal_path, journal_state)
+                if rollback_ok:
+                    os.remove(active_journal_path)
+            except OSError as journal_err:
+                diagnostics.warning(
+                    "Could not finalize restore journal %s: %s", active_journal_path, journal_err
+                )
             return False, str(install_err), rollback_ok
 
         self._cleanup_restore_backups(backed_up_files)
+        try:
+            if os.path.exists(active_journal_path):
+                os.remove(active_journal_path)
+        except OSError as cleanup_err:
+            diagnostics.warning(
+                "Restored successfully but could not remove restore journal %s: %s",
+                active_journal_path,
+                cleanup_err,
+            )
         return True, None, True
 
     def _execute_restore_under_lock(self, zip_path: str, temp_extract_dir: str) -> RestoreResult:
-        """Perform validation and swap under active pipeline lock.
+        """Perform validation and swap under active pipeline lock."""
+        unresolved = self._find_unresolved_journals()
+        if unresolved:
+            msg = (
+                "Cannot restore snapshot: unresolved prior restore journal(s) found: "
+                f"{', '.join(os.path.basename(p) for p in unresolved)}. "
+                "Operator inspection is required before attempting another restore."
+            )
+            diagnostics.error(msg)
+            return RestoreResult(
+                outcome=RestoreOutcome.RESTORE_STATE_UNCERTAIN,
+                active_database_state=ActiveDatabaseState.INSPECTION_REQUIRED,
+                error_message=msg,
+            )
 
-        Parameters
-        ----------
-        zip_path : str
-            Filesystem path to the snapshot zip archive.
-        temp_extract_dir : str
-            Isolated extraction directory.
-
-        Returns
-        -------
-        RestoreResult
-            Detailed restore outcome and safety status.
-        """
         try:
             self._validate_and_extract_archive(zip_path, temp_extract_dir)
         except Exception as val_err:
@@ -338,7 +413,11 @@ class SnapshotRestorer:
                 error_message=msg,
             )
 
-        success, err_msg, rollback_success = self._install_restored_databases(temp_extract_dir)
+        op_id = uuid.uuid4().hex
+        journal_path = os.path.join(self.base_path, f"{JOURNAL_PREFIX}{op_id}{JOURNAL_SUFFIX}")
+        success, err_msg, rollback_success = self._install_restored_databases(
+            temp_extract_dir, op_id=op_id, journal_path=journal_path
+        )
         if not success:
             if rollback_success:
                 diagnostics.warning(
@@ -366,18 +445,7 @@ class SnapshotRestorer:
         )
 
     def restore_snapshot(self, zip_path: str) -> RestoreResult:
-        """Restore the database pair atomically, reporting outcome and active database state.
-
-        Parameters
-        ----------
-        zip_path : str
-            Filesystem path to the snapshot zip archive.
-
-        Returns
-        -------
-        RestoreResult
-            Detailed restore outcome and safety status.
-        """
+        """Restore the database pair atomically, reporting outcome and active database state."""
         if not os.path.isfile(zip_path):
             msg = f"Backup file not found: {zip_path}"
             diagnostics.error(msg)
@@ -387,10 +455,10 @@ class SnapshotRestorer:
                 error_message=msg,
             )
 
+        os.makedirs(self.base_path or ".", exist_ok=True)
         lock_path = os.path.join(self.base_path, "pipeline.lock")
-        temp_root = get_temp_dir()
-        os.makedirs(temp_root, exist_ok=True)
-        temp_extract_dir = tempfile.mkdtemp(prefix="snapshot_restore_", dir=temp_root)
+        # Stage beside destination so os.replace stays on the same filesystem.
+        temp_extract_dir = tempfile.mkdtemp(prefix=".snapshot_stage_", dir=self.base_path)
 
         try:
             with FileLock(lock_path, timeout=0):
