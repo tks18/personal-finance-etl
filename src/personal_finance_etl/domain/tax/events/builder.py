@@ -185,6 +185,10 @@ class BaseEventsBuilder:
         if df["DATE"].dtype == pl.Date:
             return df.with_columns(pl.col("DATE").alias("Event_Date"))
         try:
+            if df["DATE"].dtype == pl.String:
+                return df.with_columns(
+                    pl.col("DATE").str.strip_chars().str.to_date(strict=True).alias("Event_Date")
+                )
             return df.with_columns(pl.col("DATE").cast(pl.Date, strict=True).alias("Event_Date"))
         except Exception as exc:
             bad_id = str(df.get_column("Source_ID")[0])

@@ -654,8 +654,10 @@ class IsinPipeline:
         is_daemon = current_process.daemon
         current_process.daemon = False
         try:
+            mp_context = multiprocessing.get_context("spawn")
             with concurrent.futures.ProcessPoolExecutor(
                 max_workers=min(self.ctx.isin_workers, os.cpu_count() or 1),
+                mp_context=mp_context,
             ) as executor:
                 future_to_isin = {
                     executor.submit(_process_isin_worker, task): task.isin for task in tasks
