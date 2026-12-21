@@ -37,6 +37,9 @@ from personal_finance_etl.infrastructure.filesystem.paths import get_temp_dir
 from personal_finance_etl.infrastructure.observability.diagnostics import (
     get_observability_diagnostics,
 )
+from personal_finance_etl.infrastructure.recovery.journal import (
+    assert_no_unresolved_restore_state,
+)
 from personal_finance_etl.infrastructure.recovery.restore import SnapshotRestorer
 from personal_finance_etl.infrastructure.recovery.validation import (
     validate_candidate_pair,
@@ -200,7 +203,7 @@ class SystemBackupManager:
                     staged_duckdb,
                     checkpoint=False,
                     reject_recovery_required=True,
-                    allow_legacy=True,
+                    allow_legacy=False,
                 )
             finally:
                 shutil.rmtree(temp_verify_dir, ignore_errors=True)
@@ -213,6 +216,16 @@ class SystemBackupManager:
         SnapshotResult
             Result of the snapshot creation.
         """
+        try:
+            assert_no_unresolved_restore_state(
+                self.base_path,
+                operation="snapshot creation",
+            )
+        except RuntimeError as unresolved_err:
+            msg = str(unresolved_err)
+            diagnostics.error(msg)
+            return SnapshotResult(outcome=SnapshotOutcome.SNAPSHOT_FAILED, error_message=msg)
+
         missing = self._get_missing_databases()
         if missing:
             msg = "Cannot create coordinated snapshot. Missing required database(s): " + ", ".join(
@@ -266,6 +279,16 @@ class SystemBackupManager:
         SnapshotResult
             Outcome and path to the created zip archive.
         """
+        try:
+            assert_no_unresolved_restore_state(
+                self.base_path,
+                operation="snapshot creation",
+            )
+        except RuntimeError as unresolved_err:
+            msg = str(unresolved_err)
+            diagnostics.error(msg)
+            return SnapshotResult(outcome=SnapshotOutcome.SNAPSHOT_FAILED, error_message=msg)
+
         missing = self._get_missing_databases()
         if missing:
             msg = "Cannot create coordinated snapshot. Missing required database(s): " + ", ".join(

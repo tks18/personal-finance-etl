@@ -35,6 +35,12 @@ from personal_finance_etl.contracts.recovery import (
 from personal_finance_etl.infrastructure.observability.diagnostics import (
     get_observability_diagnostics,
 )
+from personal_finance_etl.infrastructure.recovery.journal import (
+    JOURNAL_PREFIX,
+    JOURNAL_SUFFIX,
+    find_stranded_restore_backups,
+    find_unresolved_restore_journals,
+)
 from personal_finance_etl.infrastructure.recovery.validation import (
     validate_candidate_pair,
     validate_duckdb_candidate,
@@ -44,9 +50,6 @@ from personal_finance_etl.infrastructure.recovery.validation import (
 diagnostics = get_observability_diagnostics("personal_finance_etl.recovery.restore")
 
 __all__ = ["SnapshotRestorer"]
-
-JOURNAL_PREFIX = ".pfetl_restore_journal."
-JOURNAL_SUFFIX = ".json"
 
 
 class SnapshotRestorer:
@@ -134,13 +137,7 @@ class SnapshotRestorer:
 
     def _find_unresolved_journals(self) -> list[str]:
         """Return any unresolved restore journal files present in base_path."""
-        if not os.path.isdir(self.base_path):
-            return []
-        return sorted(
-            os.path.join(self.base_path, name)
-            for name in os.listdir(self.base_path)
-            if name.startswith(JOURNAL_PREFIX) and name.endswith(JOURNAL_SUFFIX)
-        )
+        return [str(p) for p in find_unresolved_restore_journals(self.base_path)]
 
     @staticmethod
     def _write_journal(journal_path: str, payload: dict[str, object]) -> None:
@@ -180,7 +177,7 @@ class SnapshotRestorer:
             extracted_duckdb,
             checkpoint=True,
             reject_recovery_required=True,
-            allow_legacy=True,
+            allow_legacy=False,
         )
 
     @staticmethod
@@ -353,7 +350,7 @@ class SnapshotRestorer:
                 self.duckdb_path,
                 checkpoint=False,
                 reject_recovery_required=True,
-                allow_legacy=True,
+                allow_legacy=False,
             )
         except Exception as install_err:
             rollback_ok = self._rollback_active_files(
@@ -388,12 +385,22 @@ class SnapshotRestorer:
 
     def _execute_restore_under_lock(self, zip_path: str, temp_extract_dir: str) -> RestoreResult:
         """Perform validation and swap under active pipeline lock."""
-        unresolved = self._find_unresolved_journals()
-        if unresolved:
+        unresolved_journals = self._find_unresolved_journals()
+        stranded_backups = [str(p) for p in find_stranded_restore_backups(self.base_path)]
+        if unresolved_journals or stranded_backups:
+            details: list[str] = []
+            if unresolved_journals:
+                details.append(
+                    "journal(s): " + ", ".join(os.path.basename(p) for p in unresolved_journals)
+                )
+            if stranded_backups:
+                details.append(
+                    "stranded backup file(s): "
+                    + ", ".join(os.path.basename(p) for p in stranded_backups)
+                )
             msg = (
-                "Cannot restore snapshot: unresolved prior restore journal(s) found: "
-                f"{', '.join(os.path.basename(p) for p in unresolved)}. "
-                "Operator inspection is required before attempting another restore."
+                "Cannot restore snapshot: unresolved prior restore state found "
+                f"({'; '.join(details)}). Operator inspection is required before attempting another restore."
             )
             diagnostics.error(msg)
             return RestoreResult(

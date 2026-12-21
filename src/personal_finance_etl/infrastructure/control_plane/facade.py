@@ -23,6 +23,9 @@ from personal_finance_etl.infrastructure.control_plane.artifact_repository impor
 from personal_finance_etl.infrastructure.control_plane.connection import SQLiteManager
 from personal_finance_etl.infrastructure.control_plane.file_sync import FileSyncService
 from personal_finance_etl.infrastructure.control_plane.run_repository import RunRepository
+from personal_finance_etl.infrastructure.recovery.journal import (
+    assert_no_unresolved_restore_state,
+)
 
 
 class ControlPlane:
@@ -82,6 +85,10 @@ class ControlPlane:
                 "Another instance of the production pipeline is currently running."
             ) from None
         try:
+            assert_no_unresolved_restore_state(
+                self.base_path,
+                operation="control plane open",
+            )
             self.db.open()
         except Exception:
             self._lock.release()
