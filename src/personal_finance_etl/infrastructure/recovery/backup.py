@@ -18,7 +18,9 @@ Does not own
 from __future__ import annotations
 
 import os
+import shutil
 import sqlite3
+import tempfile
 import uuid
 import zipfile
 from datetime import datetime
@@ -36,6 +38,10 @@ from personal_finance_etl.infrastructure.observability.diagnostics import (
     get_observability_diagnostics,
 )
 from personal_finance_etl.infrastructure.recovery.restore import SnapshotRestorer
+from personal_finance_etl.infrastructure.recovery.validation import (
+    validate_candidate_pair,
+    validate_sqlite_candidate,
+)
 
 diagnostics = get_observability_diagnostics("personal_finance_etl.recovery.backup")
 
@@ -174,6 +180,31 @@ class SystemBackupManager:
             if bad_member is not None:
                 raise ValueError(f"Snapshot archive verification failed: {bad_member}")
 
+            zero_members = [
+                item.filename
+                for item in archive.infolist()
+                if not item.is_dir() and item.file_size == 0
+            ]
+            if zero_members:
+                raise ValueError(
+                    f"Snapshot archive contains zero-length member(s): {', '.join(sorted(zero_members))}"
+                )
+
+            temp_verify_dir = tempfile.mkdtemp(prefix="snapshot_verify_", dir=get_temp_dir())
+            try:
+                archive.extractall(temp_verify_dir)
+                staged_sqlite = os.path.join(temp_verify_dir, os.path.basename(self.sqlite_path))
+                staged_duckdb = os.path.join(temp_verify_dir, os.path.basename(self.duckdb_path))
+                validate_candidate_pair(
+                    staged_sqlite,
+                    staged_duckdb,
+                    checkpoint=False,
+                    reject_recovery_required=True,
+                    allow_legacy=True,
+                )
+            finally:
+                shutil.rmtree(temp_verify_dir, ignore_errors=True)
+
     def _execute_snapshot_under_lock(self) -> SnapshotResult:
         """Execute the coordinated snapshot workflow assuming pipeline lock is held.
 
@@ -204,6 +235,14 @@ class SystemBackupManager:
 
         try:
             self._create_sqlite_backup_copy(temp_sqlite)
+            sqlite_info = validate_sqlite_candidate(temp_sqlite)
+            if sqlite_info.recovery_required_run_ids:
+                msg = (
+                    "Cannot create snapshot: control plane has unresolved RECOVERY_REQUIRED run(s): "
+                    f"{', '.join(sqlite_info.recovery_required_run_ids)}."
+                )
+                diagnostics.error(msg)
+                return SnapshotResult(outcome=SnapshotOutcome.SNAPSHOT_FAILED, error_message=msg)
             self._write_snapshot_archive(temp_zip, temp_sqlite)
             os.replace(temp_zip, zip_path)
             temp_zip_to_clean = None
