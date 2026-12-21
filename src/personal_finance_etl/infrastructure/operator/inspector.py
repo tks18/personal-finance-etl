@@ -15,14 +15,111 @@ Does not own
 
 from __future__ import annotations
 
+import errno
 import os
 import socket
 import sqlite3
+import sys
 import urllib.error
 import urllib.request
 
 import duckdb
-from filelock import FileLock, Timeout
+
+if sys.platform == "win32":
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    _LOCKFILE_FAIL_IMMEDIATELY = 0x00000001
+    _ERROR_LOCK_VIOLATION = 33
+
+    def _probe_lock_os(lock_path: str) -> bool:
+        """Probe an existing Windows lock file read-only via shared non-blocking LockFileEx."""
+        open_flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOINHERIT", 0)
+        try:
+            fd = os.open(lock_path, open_flags)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+
+        try:
+            handle = msvcrt.get_osfhandle(fd)
+
+            class _OverlappedOffset(ctypes.Structure):
+                _fields_ = [("Offset", wintypes.DWORD), ("OffsetHigh", wintypes.DWORD)]
+
+            class _Overlapped(ctypes.Structure):
+                _fields_ = [
+                    ("Internal", ctypes.c_size_t),
+                    ("InternalHigh", ctypes.c_size_t),
+                    ("Offset", _OverlappedOffset),
+                    ("hEvent", wintypes.HANDLE),
+                ]
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.LockFileEx.argtypes = [
+                wintypes.HANDLE,
+                wintypes.DWORD,
+                wintypes.DWORD,
+                wintypes.DWORD,
+                wintypes.DWORD,
+                ctypes.POINTER(_Overlapped),
+            ]
+            kernel32.LockFileEx.restype = wintypes.BOOL
+            kernel32.UnlockFileEx.argtypes = [
+                wintypes.HANDLE,
+                wintypes.DWORD,
+                wintypes.DWORD,
+                wintypes.DWORD,
+                ctypes.POINTER(_Overlapped),
+            ]
+            kernel32.UnlockFileEx.restype = wintypes.BOOL
+
+            overlapped = _Overlapped()
+            # Shared non-blocking lock on byte 0 (matching filelock.WindowsFileLock's exclusive byte 0)
+            # succeeds on an O_RDONLY handle when free and fails with ERROR_LOCK_VIOLATION when held.
+            locked = bool(
+                kernel32.LockFileEx(
+                    handle, _LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, ctypes.byref(overlapped)
+                )
+            )
+            if not locked:
+                err = ctypes.get_last_error()
+                return err == _ERROR_LOCK_VIOLATION or True
+            kernel32.UnlockFileEx(handle, 0, 1, 0, ctypes.byref(overlapped))
+            return False
+        except OSError:
+            return True
+        finally:
+            os.close(fd)
+else:
+    import fcntl  # pylint: disable=import-error
+
+    _POSIX_CONTENTION_ERRNOS = frozenset({errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK})
+
+    def _probe_lock_os(lock_path: str) -> bool:
+        """Probe an existing POSIX lock file read-only via non-blocking flock without truncation."""
+        open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            fd = os.open(lock_path, open_flags)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                return exc.errno in _POSIX_CONTENTION_ERRNOS or True
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            return False
+        except OSError:
+            return True
+        finally:
+            os.close(fd)
+
 
 from personal_finance_etl.contracts.operator import (
     ControlPlaneHealth,
@@ -43,27 +140,16 @@ __all__ = ["LocalOperatorInspector"]
 
 
 def probe_pipeline_lock(lock_path: str) -> bool:
-    """Observe whether pipeline.lock is actively held by another owner without deleting it.
+    """Observe whether pipeline.lock is actively held without creating, writing, truncating, or deleting it.
 
     A leftover lock filename alone does not prove active ownership. If the file does
-    not exist, returns False without creating it. If acquiring a non-blocking OS lock
-    times out or encounters an indeterminate OS/permission error, returns True so
-    callers treat the store as temporarily unavailable rather than falsely unlocked.
+    not exist, returns False without creating it. If the OS lock is contended or an
+    indeterminate OS/permission error prevents probing, returns True so callers treat
+    the store as temporarily unavailable rather than falsely unlocked.
     """
     if not os.path.exists(lock_path):
         return False
-    probe = FileLock(lock_path, preserve_lock_file=True)
-    try:
-        probe.acquire(timeout=0)
-    except Timeout:
-        return True
-    except OSError:
-        return True
-    try:
-        probe.release()
-    except OSError:
-        pass
-    return False
+    return _probe_lock_os(lock_path)
 
 
 class LocalOperatorInspector:
