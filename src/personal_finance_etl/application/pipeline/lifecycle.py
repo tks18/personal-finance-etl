@@ -54,6 +54,9 @@ from personal_finance_etl.infrastructure.observability import (
 from personal_finance_etl.infrastructure.observability.diagnostics import (
     get_observability_diagnostics,
 )
+from personal_finance_etl.infrastructure.recovery.journal import (
+    assert_no_unresolved_restore_state,
+)
 from personal_finance_etl.infrastructure.warehouse.connection import DuckDBManager
 from personal_finance_etl.infrastructure.warehouse.meta import MetaLayer
 
@@ -123,6 +126,12 @@ class RunLifecycleCoordinator:
         tuple[ControlPlane, str, list[str]]
             Tuple of active ControlPlane instance, unique run_id string, and pending recovery run IDs.
         """
+        # 0. Fail closed before opening or creating any store if a prior restore was interrupted.
+        assert_no_unresolved_restore_state(
+            self.cfg.resolved_base_path,
+            operation="pipeline startup",
+        )
+
         # 1. Acquire exclusive OS ownership BEFORE opening DuckDB or mutating either store.
         cp = ControlPlane(
             self.cfg.resolved_base_path,
