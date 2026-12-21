@@ -123,18 +123,25 @@ class RunLifecycleCoordinator:
         tuple[ControlPlane, str, list[str]]
             Tuple of active ControlPlane instance, unique run_id string, and pending recovery run IDs.
         """
+        # 1. Acquire exclusive OS ownership BEFORE opening DuckDB or mutating either store.
+        cp = ControlPlane(
+            self.cfg.resolved_base_path,
+            self.cfg.database.raw_document_store_name,
+        )
+        self.cp = cp
+        cp.open()
+        cp.ensure_schema(recover_stale=False)
+
+        # 2. Open DuckDB under exclusive ownership and ensure additive schemas (incl. m_Publication_State).
         self.db_manager.open()
         self.db_manager.ensure_schemas()
 
-        cp = ControlPlane(
-            self.cfg.database.target_db_base_path,
-            self.cfg.database.raw_document_store_name,
-        )
-        cp.open()
-        cp.ensure_schema()
-        self.cp = cp
+        # 3. Reconcile stale runs using durable DuckDB publication evidence before starting a new run.
+        meta_layer = MetaLayer(self.db_manager, self.cfg, self.rules)
+        published_run_ids = meta_layer.get_published_run_ids()
+        cp.runs.reconcile_stale_runs(published_run_ids=published_run_ids)
 
-        # 1. Authoritative SQLite State
+        # 4. Authoritative SQLite State
         run_id = cp.runs.start_run(
             cfg_json=self.cfg.model_dump_json(),
             rules_json=self.rules.model_dump_json() if self.rules else None,
@@ -183,8 +190,7 @@ class RunLifecycleCoordinator:
                 rows=len(self.pending_recovery_runs),
             )
 
-        # 2. Mirror to DuckDB Analytics
-        meta_layer = MetaLayer(self.db_manager, self.cfg, self.rules)
+        # 5. Mirror to DuckDB Analytics
         meta_layer.heal_duckdb_registry(cp)
 
         # Start ACID Transaction for the entire ETL run
@@ -247,18 +253,21 @@ class RunLifecycleCoordinator:
         cp.runs.finish_run(run_id, "SUCCESS", commit_state=CommitState.FULLY_COMMITTED)
 
         if self.pending_recovery_runs:
-            for rec_run_id in self.pending_recovery_runs:
-                cp.runs.mark_recovery_converged(rec_run_id, run_id)
-            conv_msg = (
-                f"Successfully converged {len(self.pending_recovery_runs)} prior diverged run(s): "
-                f"{self.pending_recovery_runs}."
-            )
-            self.emitter.emit_event(
-                event_code=EventCode.DATABASE_COMMIT,
-                message=conv_msg,
-                presentation_kind=PresentationKind.SUCCESS,
-                rows=len(self.pending_recovery_runs),
-            )
+            meta_layer = MetaLayer(self.db_manager, self.cfg, self.rules)
+            published_run_ids = meta_layer.get_published_run_ids()
+            if published_run_ids is not None and run_id in published_run_ids:
+                for rec_run_id in self.pending_recovery_runs:
+                    cp.runs.mark_recovery_converged(rec_run_id, run_id)
+                conv_msg = (
+                    f"Successfully converged {len(self.pending_recovery_runs)} prior diverged run(s): "
+                    f"{self.pending_recovery_runs}."
+                )
+                self.emitter.emit_event(
+                    event_code=EventCode.DATABASE_COMMIT,
+                    message=conv_msg,
+                    presentation_kind=PresentationKind.SUCCESS,
+                    rows=len(self.pending_recovery_runs),
+                )
 
     def _resolve_commit_state(self) -> CommitState:
         """Derive explicit commit state from component database transaction statuses."""

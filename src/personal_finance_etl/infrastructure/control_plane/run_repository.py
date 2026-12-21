@@ -135,7 +135,8 @@ SQL_UPDATE_RECOVERY_CONVERGED = (
 )
 
 SQL_SELECT_STALE_RUNS = (
-    "SELECT run_id, status FROM cp_runs WHERE UPPER(status) IN ('STARTED', 'RUNNING', 'COMMITTING')"
+    "SELECT run_id, status, commit_state FROM cp_runs "
+    "WHERE UPPER(status) IN ('STARTED', 'RUNNING', 'COMMITTING')"
 )
 
 SQL_UPDATE_STALE_RUN = (
@@ -653,7 +654,7 @@ class RunRepository:
                 conn.close()
 
     def mark_recovery_converged(self, recovered_run_id: str, reconciling_run_id: str) -> None:
-        """Mark a prior RECOVERY_REQUIRED run as CONVERGED after successful reconciliation.
+        """Mark a prior RECOVERY_REQUIRED run as CONVERGED after verified replacement publication.
 
         Parameters
         ----------
@@ -661,51 +662,107 @@ class RunRepository:
             Prior run ID that was previously in divergence.
         reconciling_run_id : str
             Current run ID performing the successful reconciliation.
+
+        Raises
+        ------
+        ValueError
+            If reconciling_run_id is not durably finalized as SUCCESS / FULLY_COMMITTED.
         """
         now = datetime.now().isoformat(timespec="seconds")
         with self.db.atomic():
-            self.db.conn.execute(
+            rec_row = self.db.conn.execute(
+                "SELECT status, commit_state FROM cp_runs WHERE run_id = ?",
+                (reconciling_run_id,),
+            ).fetchone()
+            if (
+                rec_row is None
+                or str(rec_row[0]).upper() != "SUCCESS"
+                or str(rec_row[1]).upper() != CommitState.FULLY_COMMITTED.value
+            ):
+                raise ValueError(
+                    f"Cannot converge {recovered_run_id!r}: reconciling run "
+                    f"{reconciling_run_id!r} is not finalized as SUCCESS/FULLY_COMMITTED."
+                )
+
+            cursor = self.db.conn.execute(
                 SQL_UPDATE_RECOVERY_CONVERGED,
                 (CommitState.CONVERGED.value, recovered_run_id),
             )
-            self.log_run_failure(
-                run_id=recovered_run_id,
-                failed_isin=None,
-                stage="RECOVERY_CONVERGENCE",
-                error_type="CONVERGED",
-                error_message=f"Cross-store divergence resolved and converged by run {reconciling_run_id} at {now}.",
-                failure_domain=FailureDomain.RECOVERY,
-            )
+            if cursor.rowcount == 1:
+                self.log_run_failure(
+                    run_id=recovered_run_id,
+                    failed_isin=None,
+                    stage="RECOVERY_CONVERGENCE",
+                    error_type="CONVERGED",
+                    error_message=f"Cross-store divergence resolved and converged by run {reconciling_run_id} at {now}.",
+                    failure_domain=FailureDomain.RECOVERY,
+                )
 
-    def recover_stale_runs(self) -> None:
-        """Atomically recover interrupted runs; safe to repeat after a crash."""
+    def reconcile_stale_runs(self, published_run_ids: set[str] | None = None) -> list[str]:
+        """Reconcile stale STARTED/RUNNING/COMMITTING runs against durable DuckDB evidence.
+
+        Parameters
+        ----------
+        published_run_ids : set[str] | None, default=None
+            Durable publication run IDs read from DuckDB ``meta.m_Publication_State``.
+            When None, warehouse evidence is unavailable and stale runs are preserved as
+            RECOVERY_REQUIRED instead of claiming rollback.
+
+        Returns
+        -------
+        list[str]
+            Run IDs requiring operator/pipeline recovery convergence.
+        """
         now = datetime.now().isoformat(timespec="seconds")
         recovered = 0
+        recovery_needed: list[str] = []
         with self.db.atomic():
             stale_runs = self.db.conn.execute(SQL_SELECT_STALE_RUNS).fetchall()
-            for run_id, status in stale_runs:
-                is_committing = str(status).upper() == "COMMITTING"
-                new_status = "RECOVERY_REQUIRED" if is_committing else "FAILED"
-                new_commit_state = (
-                    CommitState.RECOVERY_REQUIRED.value
-                    if is_committing
-                    else CommitState.ROLLED_BACK.value
-                )
-                error_type = "CROSS_STORE_DIVERGENCE" if is_committing else "InterruptedRunError"
-                error_message = (
-                    "Run crashed while COMMITTING; cross-store commit state uncertain, recovery required."
-                    if is_committing
-                    else f"Run was left in {status} state and recovered as FAILED on startup."
-                )
+            for run_id, status, commit_state in stale_runs:
+                run_id_str = str(run_id)
+                commit_state_str = str(commit_state or "").upper()
+                if published_run_ids is None:
+                    new_status = "RECOVERY_REQUIRED"
+                    new_commit_state = CommitState.RECOVERY_REQUIRED.value
+                    error_type = "CROSS_STORE_DIVERGENCE"
+                    error_message = (
+                        f"Run left in {status} state with unavailable warehouse evidence; "
+                        "recovery required."
+                    )
+                elif run_id_str in published_run_ids:
+                    if commit_state_str == CommitState.FULLY_COMMITTED.value:
+                        new_status = "SUCCESS"
+                        new_commit_state = CommitState.FULLY_COMMITTED.value
+                        error_type = "RECONCILED_COMPLETION"
+                        error_message = (
+                            "Matching durable publication and SQLite FULLY_COMMITTED state found; "
+                            "finalized run without duplicating publication."
+                        )
+                    else:
+                        new_status = "RECOVERY_REQUIRED"
+                        new_commit_state = CommitState.RECOVERY_REQUIRED.value
+                        error_type = "CROSS_STORE_DIVERGENCE"
+                        error_message = (
+                            f"Run {run_id_str} committed in DuckDB while SQLite remained {status}/"
+                            f"{commit_state_str or 'UNKNOWN'}; recovery required."
+                        )
+                else:
+                    new_status = "FAILED"
+                    new_commit_state = CommitState.ROLLED_BACK.value
+                    error_type = "InterruptedRunError"
+                    error_message = (
+                        f"Run was left in {status} state with no committed DuckDB publication "
+                        "and recovered as FAILED/ROLLED_BACK on startup."
+                    )
 
                 cursor = self.db.conn.execute(
                     SQL_UPDATE_STALE_RUN,
-                    (new_status, new_commit_state, now, run_id),
+                    (new_status, new_commit_state, now, run_id_str),
                 )
                 if cursor.rowcount != 1:
                     continue
                 self.log_run_failure(
-                    run_id=run_id,
+                    run_id=run_id_str,
                     failed_isin=None,
                     stage="RECOVERY",
                     error_type=error_type,
@@ -713,8 +770,15 @@ class RunRepository:
                     failure_domain=FailureDomain.RECOVERY,
                 )
                 recovered += 1
+                if new_status == "RECOVERY_REQUIRED":
+                    recovery_needed.append(run_id_str)
         if recovered:
-            diagnostics.warning("ControlPlane: Recovered %d interrupted run(s).", recovered)
+            diagnostics.warning("ControlPlane: Reconciled %d interrupted run(s).", recovered)
+        return recovery_needed
+
+    def recover_stale_runs(self) -> None:
+        """Atomically recover interrupted runs; conservative when DuckDB evidence is absent."""
+        self.reconcile_stale_runs(published_run_ids=None)
 
     @staticmethod
     def _normalize_provider_record(

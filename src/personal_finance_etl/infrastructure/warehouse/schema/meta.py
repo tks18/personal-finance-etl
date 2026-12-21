@@ -84,4 +84,13 @@ CREATE TABLE IF NOT EXISTS meta.m_Latest_Simulation (
     rules_snapshot_id          TEXT,
     status                     TEXT
 );
+
+-- Durable publication identity written inside the DuckDB data transaction.
+-- Enables deterministic split-commit reconciliation with SQLite cp_runs.
+CREATE TABLE IF NOT EXISTS meta.m_Publication_State (
+    run_id         TEXT PRIMARY KEY,
+    published_at   TIMESTAMP NOT NULL,
+    schema_version TEXT NOT NULL,
+    status         TEXT NOT NULL
+);
 """

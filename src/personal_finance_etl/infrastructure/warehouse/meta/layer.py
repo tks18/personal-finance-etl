@@ -355,7 +355,44 @@ class MetaLayer:
                 mirror_err,
             )
 
-    def load(self, dfs: dict[str, pl.DataFrame], cp: ControlPlane | None = None) -> None:
+    def record_publication(
+        self,
+        run_id: str,
+        *,
+        status: str = "COMMITTED",
+        schema_version: str = "v3",
+    ) -> None:
+        """Record the durable warehouse publication run ID inside the active DuckDB transaction."""
+        self.conn.execute(
+            """
+            INSERT INTO meta.m_Publication_State
+                (run_id, published_at, schema_version, status)
+            VALUES (?, CURRENT_TIMESTAMP, ?, ?)
+            ON CONFLICT (run_id) DO UPDATE SET
+                published_at = excluded.published_at,
+                schema_version = excluded.schema_version,
+                status = excluded.status
+            """,
+            [run_id, schema_version, status],
+        )
+
+    def get_published_run_ids(self) -> set[str] | None:
+        """Return committed publication run IDs recorded in DuckDB, or None if unavailable."""
+        try:
+            rows = self.conn.execute(
+                "SELECT run_id FROM meta.m_Publication_State WHERE UPPER(status) = 'COMMITTED'"
+            ).fetchall()
+            return {str(r[0]) for r in rows if r[0] is not None}
+        except duckdb.Error as err:
+            diagnostics.warning("Could not read meta.m_Publication_State: %s", err)
+            return None
+
+    def load(
+        self,
+        dfs: dict[str, pl.DataFrame],
+        cp: ControlPlane | None = None,
+        run_id: str | None = None,
+    ) -> None:
         """Truncate and record latest table row counts, configurations, and simulation provenance.
 
         Parameters
@@ -364,6 +401,8 @@ class MetaLayer:
             Transformed DataFrames keyed by contract_id.
         cp : ControlPlane, optional
             Active control plane facade for mirroring simulation provenance.
+        run_id : str, optional
+            Authoritative pipeline run ID written inside the DuckDB transaction.
         """
         diagnostics.info("Recording current table metrics and configurations to Meta Layer...")
 
@@ -384,6 +423,10 @@ class MetaLayer:
 
         if cp is not None:
             self._mirror_latest_simulation(cp, contract_registry_fingerprint)
+
+        effective_run_id = run_id or (cp.active_run_id if cp is not None else None)
+        if effective_run_id:
+            self.record_publication(effective_run_id)
 
         diagnostics.info(
             "Meta layer load complete. DuckDB snapshot represents the latest active state."
