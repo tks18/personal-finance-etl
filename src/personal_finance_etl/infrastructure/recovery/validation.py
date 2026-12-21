@@ -5,7 +5,7 @@ Owns
 - Zero-length member and file rejection prior to opening database engines.
 - SQLite control-plane integrity, schema anchor, and recovery-state verification.
 - DuckDB warehouse schema anchor and publication-identity verification.
-- Cross-store pair coherence checks (rejecting mixed-run or unresolved pairs).
+- Strict cross-store latest-publication coherence checks.
 
 Does not own
 -------------
@@ -48,6 +48,7 @@ class SqliteCandidateInfo:
     known_run_ids: frozenset[str]
     latest_committed_run_id: str | None
     recovery_required_run_ids: tuple[str, ...]
+    in_progress_run_ids: tuple[str, ...]
     has_commit_state_column: bool
 
 
@@ -57,6 +58,7 @@ class DuckdbCandidateInfo:
 
     published_run_ids: frozenset[str]
     latest_published_run_id: str | None
+    latest_row_status: str | None
     is_legacy_identity: bool
 
 
@@ -84,7 +86,11 @@ def validate_sqlite_candidate(sqlite_path: str) -> SqliteCandidateInfo:
     if not os.path.isfile(sqlite_path) or os.path.getsize(sqlite_path) == 0:
         raise ValueError("Invalid snapshot: SQLite candidate file is missing or zero bytes.")
 
-    connection = sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True)
+    # Open with immutable=1 when no WAL sidecar exists so validating a WAL-mode
+    # database copy does not leave behind spurious empty -wal/-shm files on close.
+    has_wal = os.path.exists(f"{sqlite_path}-wal")
+    uri = f"file:{sqlite_path}?mode=ro" if has_wal else f"file:{sqlite_path}?mode=ro&immutable=1"
+    connection = sqlite3.connect(uri, uri=True)
     try:
         integrity = connection.execute("PRAGMA integrity_check").fetchone()
         if not integrity or integrity[0] != "ok":
@@ -126,15 +132,30 @@ def validate_sqlite_candidate(sqlite_path: str) -> SqliteCandidateInfo:
         ).fetchall()
         recovery_required = tuple(str(r[0]) for r in rec_rows if r[0] is not None)
 
-        latest_row = connection.execute(
-            "SELECT run_id FROM cp_runs WHERE UPPER(status) = 'SUCCESS' ORDER BY started_at DESC LIMIT 1"
-        ).fetchone()
+        in_prog_rows = connection.execute(
+            "SELECT run_id FROM cp_runs "
+            "WHERE UPPER(status) IN ('STARTED', 'RUNNING', 'COMMITTING') ORDER BY started_at"
+        ).fetchall()
+        in_progress = tuple(str(r[0]) for r in in_prog_rows if r[0] is not None)
+
+        if has_commit_state:
+            latest_row = connection.execute(
+                "SELECT run_id FROM cp_runs "
+                "WHERE UPPER(status) = 'SUCCESS' AND UPPER(commit_state) = 'FULLY_COMMITTED' "
+                "ORDER BY COALESCE(finished_at, started_at) DESC, rowid DESC LIMIT 1"
+            ).fetchone()
+        else:
+            latest_row = connection.execute(
+                "SELECT run_id FROM cp_runs WHERE UPPER(status) = 'SUCCESS' "
+                "ORDER BY COALESCE(finished_at, started_at) DESC, rowid DESC LIMIT 1"
+            ).fetchone()
         latest_committed = str(latest_row[0]) if latest_row and latest_row[0] is not None else None
 
         return SqliteCandidateInfo(
             known_run_ids=known_run_ids,
             latest_committed_run_id=latest_committed,
             recovery_required_run_ids=recovery_required,
+            in_progress_run_ids=in_progress,
             has_commit_state_column=has_commit_state,
         )
     finally:
@@ -180,15 +201,23 @@ def validate_duckdb_candidate(
 
         pub_ids: frozenset[str] = frozenset()
         latest_pub: str | None = None
+        latest_status: str | None = None
         is_legacy = True
         if "m_publication_state" in meta_tables:
-            pub_rows = connection.execute(
-                "SELECT run_id FROM meta.m_Publication_State "
-                "WHERE UPPER(status) = 'COMMITTED' ORDER BY published_at DESC"
-            ).fetchall()
-            pub_ids = frozenset(str(r[0]) for r in pub_rows if r[0] is not None)
-            latest_pub = str(pub_rows[0][0]) if pub_rows and pub_rows[0][0] is not None else None
             is_legacy = False
+            all_rows = connection.execute(
+                "SELECT run_id, status FROM meta.m_Publication_State "
+                "ORDER BY published_at DESC, run_id DESC"
+            ).fetchall()
+            if all_rows:
+                latest_status = str(all_rows[0][1]).upper() if all_rows[0][1] is not None else None
+            committed_rows = [
+                str(r[0])
+                for r in all_rows
+                if r[0] is not None and r[1] is not None and str(r[1]).upper() == "COMMITTED"
+            ]
+            pub_ids = frozenset(committed_rows)
+            latest_pub = committed_rows[0] if committed_rows else None
     finally:
         connection.close()
 
@@ -202,6 +231,7 @@ def validate_duckdb_candidate(
     return DuckdbCandidateInfo(
         published_run_ids=pub_ids,
         latest_published_run_id=latest_pub,
+        latest_row_status=latest_status,
         is_legacy_identity=is_legacy,
     )
 
@@ -211,28 +241,57 @@ def validate_pair_coherence(
     duckdb_info: DuckdbCandidateInfo,
     *,
     reject_recovery_required: bool = True,
-    allow_legacy: bool = True,
+    allow_legacy: bool = False,
 ) -> None:
-    """Validate that SQLite control-plane state and DuckDB publication identity agree."""
+    """Verify strict latest-publication agreement between SQLite and DuckDB candidates."""
     if reject_recovery_required and sqlite_info.recovery_required_run_ids:
         raise ValueError(
             "Invalid PFETL snapshot pair: control plane has unresolved RECOVERY_REQUIRED run(s): "
             f"{', '.join(sqlite_info.recovery_required_run_ids)}."
         )
 
-    if duckdb_info.is_legacy_identity and not allow_legacy:
+    if reject_recovery_required and sqlite_info.in_progress_run_ids:
         raise ValueError(
-            "Snapshot DuckDB archive lacks durable meta.m_Publication_State identity; "
-            "automatic replacement is blocked."
+            "Invalid PFETL snapshot pair: control plane has non-terminal in-progress run(s): "
+            f"{', '.join(sqlite_info.in_progress_run_ids)}."
         )
 
-    if (
-        duckdb_info.latest_published_run_id is not None
-        and duckdb_info.latest_published_run_id not in sqlite_info.known_run_ids
-    ):
+    if duckdb_info.is_legacy_identity:
+        if not allow_legacy:
+            raise ValueError(
+                "Snapshot DuckDB archive lacks durable meta.m_Publication_State identity; "
+                "automatic replacement is blocked. Use isolated inspection instead."
+            )
+        return
+
+    if duckdb_info.latest_row_status is not None and duckdb_info.latest_row_status != "COMMITTED":
         raise ValueError(
-            "Mixed-run snapshot pair rejected: DuckDB latest publication run_id "
-            f"'{duckdb_info.latest_published_run_id}' does not exist in SQLite cp_runs."
+            "Invalid PFETL snapshot pair: latest DuckDB publication row status is "
+            f"'{duckdb_info.latest_row_status}', expected 'COMMITTED'."
+        )
+
+    latest_sqlite = sqlite_info.latest_committed_run_id
+    latest_duckdb = duckdb_info.latest_published_run_id
+
+    if latest_sqlite is None and latest_duckdb is None:
+        return
+
+    if latest_sqlite is None and latest_duckdb is not None:
+        raise ValueError(
+            "Mismatched snapshot pair rejected: DuckDB has committed publication "
+            f"'{latest_duckdb}', but SQLite has no committed SUCCESS/FULLY_COMMITTED run."
+        )
+
+    if latest_sqlite is not None and latest_duckdb is None:
+        raise ValueError(
+            "Mismatched snapshot pair rejected: SQLite latest committed run is "
+            f"'{latest_sqlite}', but DuckDB meta.m_Publication_State has no committed publication."
+        )
+
+    if latest_duckdb != latest_sqlite:
+        raise ValueError(
+            "Mismatched snapshot pair rejected: SQLite latest committed run is "
+            f"'{latest_sqlite}', but DuckDB latest committed publication is '{latest_duckdb}'."
         )
 
 
@@ -242,7 +301,7 @@ def validate_candidate_pair(
     *,
     checkpoint: bool = True,
     reject_recovery_required: bool = True,
-    allow_legacy: bool = True,
+    allow_legacy: bool = False,
 ) -> PairValidationResult:
     """Run complete integrity, schema, and coherence validation against a staged database pair."""
     validate_non_empty_pair(sqlite_path, duckdb_path)
