@@ -59,7 +59,7 @@ class ETLOrchestrator:
         self.status_queue = status_queue or NullEventQueue()
         self.emitter = emitter or get_global_emitter()
         self.db_manager = DuckDBManager(
-            cfg.database.target_db_base_path,
+            cfg.resolved_base_path,
             cfg.database.target_db_name,
             threads=cfg.performance.duckdb_threads,
         )

@@ -139,7 +139,7 @@ class OperatorService:
     def get_status(self) -> SystemStatus:
         """Query system status, database health, and latest run telemetry read-only."""
         settings = self._load_settings_safe()
-        base_path = settings.database.target_db_base_path if settings else "."
+        base_path = settings.resolved_base_path if settings else "."
         duckdb_name = settings.database.target_db_name if settings else "Personal_Finance_DB.duckdb"
         sqlite_name = (
             settings.database.raw_document_store_name if settings else "Raw_Documents.sqlite"
@@ -175,7 +175,7 @@ class OperatorService:
         except Exception:
             ver = "unknown"
 
-        base_path = settings.database.target_db_base_path if settings else None
+        base_path = settings.resolved_base_path if settings else None
         duckdb_name = settings.database.target_db_name if settings else "Personal_Finance_DB.duckdb"
         sqlite_name = (
             settings.database.raw_document_store_name if settings else "Raw_Documents.sqlite"
@@ -316,7 +316,7 @@ class OperatorService:
     def _check_control_plane(self, settings: Settings | None) -> DoctorCheckResult | None:
         if not settings:
             return None
-        base_dir = settings.database.target_db_base_path
+        base_dir = settings.resolved_base_path
         sqlite_file = os.path.join(base_dir, settings.database.raw_document_store_name)
         health = self._inspector.check_control_plane_health(
             base_dir, settings.database.raw_document_store_name
@@ -359,7 +359,7 @@ class OperatorService:
     def _check_warehouse(self, settings: Settings | None) -> DoctorCheckResult | None:
         if not settings:
             return None
-        base_dir = settings.database.target_db_base_path
+        base_dir = settings.resolved_base_path
         duckdb_file = os.path.join(base_dir, settings.database.target_db_name)
         health = self._inspector.check_warehouse_health(base_dir, settings.database.target_db_name)
         if not health.file_exists:
@@ -392,7 +392,7 @@ class OperatorService:
     def _check_pipeline_lock(self, settings: Settings | None) -> DoctorCheckResult | None:
         if not settings:
             return None
-        base_dir = settings.database.target_db_base_path
+        base_dir = settings.resolved_base_path
         storage = self._inspector.inspect_storage(
             base_dir,
             settings.database.target_db_name,
@@ -402,8 +402,8 @@ class OperatorService:
             return DoctorCheckResult(
                 name="Pipeline Lock",
                 status="WARN",
-                message="Pipeline is currently locked by an active process.",
-                remediation="Wait for current run to complete, or remove pipeline.lock if previous process crashed.",
+                message="Pipeline is currently locked by an active process or lock probe is unavailable.",
+                remediation="Wait for the active pipeline run to complete. Never delete pipeline.lock to unblock reads.",
             )
         return DoctorCheckResult(
             name="Pipeline Lock",

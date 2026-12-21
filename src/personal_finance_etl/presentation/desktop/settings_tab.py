@@ -431,7 +431,10 @@ class SettingsTab(ctk.CTkFrame):  # type: ignore[misc]
             for f_name, editor in field_dict.items():
                 sec_dict[f_name] = editor.get_value()
             payload[sec_name] = sec_dict
-        return Settings.model_validate(payload)
+        settings = Settings.model_validate(payload)
+        if self.current_filepath:
+            settings.bind_config_source(self.current_filepath)
+        return settings
 
     def save_config(self) -> bool:
         """Validate UI values and atomically persist to current file path (Item 21 & 22)."""

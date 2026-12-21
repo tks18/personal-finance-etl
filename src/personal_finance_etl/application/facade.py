@@ -246,7 +246,7 @@ class PersonalFinanceEngine:  # pylint: disable=too-many-public-methods
             )
         cfg = Settings.from_toml(config_path)
         backup_mgr = SystemBackupManager(
-            cfg.database.target_db_base_path,
+            cfg.resolved_base_path,
             sqlite_db_name=cfg.database.raw_document_store_name,
             duckdb_name=cfg.database.target_db_name,
         )
@@ -274,7 +274,7 @@ class PersonalFinanceEngine:  # pylint: disable=too-many-public-methods
             )
         cfg = Settings.from_toml(config_path)
         backup_mgr = SystemBackupManager(
-            cfg.database.target_db_base_path,
+            cfg.resolved_base_path,
             sqlite_db_name=cfg.database.raw_document_store_name,
             duckdb_name=cfg.database.target_db_name,
         )
