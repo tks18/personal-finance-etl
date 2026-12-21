@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 
 import duckdb
-from filelock import FileLock
+from filelock import FileLock, Timeout
 
 from personal_finance_etl.contracts.operator import (
     ControlPlaneHealth,
@@ -40,6 +40,30 @@ from personal_finance_etl.infrastructure.warehouse.contracts import (
 )
 
 __all__ = ["LocalOperatorInspector"]
+
+
+def probe_pipeline_lock(lock_path: str) -> bool:
+    """Observe whether pipeline.lock is actively held by another owner without deleting it.
+
+    A leftover lock filename alone does not prove active ownership. If the file does
+    not exist, returns False without creating it. If acquiring a non-blocking OS lock
+    times out or encounters an indeterminate OS/permission error, returns True so
+    callers treat the store as temporarily unavailable rather than falsely unlocked.
+    """
+    if not os.path.exists(lock_path):
+        return False
+    probe = FileLock(lock_path, preserve_lock_file=True)
+    try:
+        probe.acquire(timeout=0)
+    except Timeout:
+        return True
+    except OSError:
+        return True
+    try:
+        probe.release()
+    except OSError:
+        pass
+    return False
 
 
 class LocalOperatorInspector:
@@ -85,7 +109,7 @@ class LocalOperatorInspector:
     ) -> StorageInspection:
         """Inspect pipeline lock and database file health read-only."""
         lock_path = os.path.join(base_path, "pipeline.lock")
-        is_locked = FileLock(lock_path).is_locked
+        is_locked = probe_pipeline_lock(lock_path)
 
         duckdb_path = os.path.join(base_path, duckdb_name)
         duckdb_exists = os.path.exists(duckdb_path)
