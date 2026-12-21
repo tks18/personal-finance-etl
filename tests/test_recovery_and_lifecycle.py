@@ -215,11 +215,13 @@ def test_lock_probe_detects_live_cross_process_writer_and_ignores_stale_file(
             proc.kill()
             proc.wait(timeout=5)
 
-    # Stale leftover file alone must NOT report locked, and must NOT be deleted by probing.
-    lock_path.write_text("stale", encoding="utf-8")
+    # Stale leftover file alone must NOT report locked, must NOT be deleted, and must NOT be truncated.
+    sentinel = b"owner-metadata-keep-me"
+    lock_path.write_bytes(sentinel)
     assert lock_path.exists()
     assert probe_pipeline_lock(str(lock_path)) is False
     assert lock_path.exists()
+    assert lock_path.read_bytes() == sentinel
 
 
 def test_lifecycle_initialize_acquires_lock_before_opening_duckdb(tmp_path: Path) -> None:
@@ -473,3 +475,152 @@ def test_polars_ledger_date_parsing_valid_and_malformed() -> None:
     bad_df = pl.DataFrame({"Source_ID": ["T_BAD"], "DATE": ["not-a-date"]})
     with pytest.raises(ValueError, match="is invalid"):
         BaseEventsBuilder._validate_ledger_date(bad_df, "income")
+
+
+def test_legacy_cwd_only_relative_warehouse_fails_loudly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Existing DB files exclusively at legacy CWD-relative path must not be silently bypassed."""
+    profile_dir = tmp_path / "profile"
+    profile_dir.mkdir()
+    cwd_dir = tmp_path / "legacy_cwd"
+    legacy_out = cwd_dir / "outputs"
+    legacy_out.mkdir(parents=True)
+    (legacy_out / "Personal_Finance_DB.duckdb").write_bytes(b"legacy")
+
+    cfg_path = profile_dir / "config.toml"
+    cfg_path.write_text('[database]\ntarget_db_base_path = "outputs"\n', encoding="utf-8")
+
+    monkeypatch.chdir(cwd_dir)
+    with pytest.raises(ValueError) as exc_info:
+        Settings.from_toml(cfg_path)
+
+    msg = str(exc_info.value)
+    assert str((profile_dir / "outputs").resolve()) in msg
+    assert str(legacy_out.resolve()) in msg
+
+
+def test_restore_rejects_stale_duckdb_publication_when_sqlite_is_newer(tmp_path: Path) -> None:
+    """SQLite containing runs A and B while DuckDB only has publication A must be rejected."""
+    live_dir = tmp_path / "live_stale_pub"
+    live_sqlite, live_duckdb = _create_valid_pair(live_dir, run_id="run-live")
+    before_sqlite_hash = _sha256(live_sqlite)
+    before_duckdb_hash = _sha256(live_duckdb)
+
+    cand_dir = tmp_path / "cand_stale_pub"
+    cand_sqlite, cand_duckdb = _create_valid_pair(cand_dir, run_id="run-A")
+    conn = sqlite3.connect(str(cand_sqlite))
+    try:
+        conn.execute(
+            "INSERT INTO cp_runs (run_id, started_at, finished_at, status, commit_state) "
+            "VALUES ('run-B', '2026-12-21T01:00:00', '2026-12-21T01:01:00', 'SUCCESS', 'FULLY_COMMITTED')"
+        )
+        conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        conn.close()
+    stale_zip = _zip_pair(tmp_path / "stale_duck.zip", cand_sqlite, cand_duckdb)
+
+    restorer = SnapshotRestorer(str(live_dir), str(live_sqlite), str(live_duckdb))
+    res = restorer.restore_snapshot(str(stale_zip))
+    assert res.outcome == RestoreOutcome.RESTORE_VALIDATION_FAILED
+    assert res.active_database_state == ActiveDatabaseState.PREVIOUS_PAIR_INTACT
+    assert res.error_message is not None
+    assert "run-A" in res.error_message and "run-B" in res.error_message
+    assert _sha256(live_sqlite) == before_sqlite_hash
+    assert _sha256(live_duckdb) == before_duckdb_hash
+
+
+def test_restore_rejects_empty_publication_marker_and_asymmetric_pair(tmp_path: Path) -> None:
+    """Empty publication marker alongside committed SQLite run (or vice versa) must be rejected."""
+    live_dir = tmp_path / "live_asym"
+    live_sqlite, live_duckdb = _create_valid_pair(live_dir, run_id="run-live")
+    restorer = SnapshotRestorer(str(live_dir), str(live_sqlite), str(live_duckdb))
+
+    # Case 1: SQLite has committed run-A, DuckDB m_Publication_State is empty
+    c1_dir = tmp_path / "cand_empty_pub"
+    c1_sqlite, c1_duckdb = _create_valid_pair(c1_dir, run_id="run-A")
+    with duckdb.connect(str(c1_duckdb)) as dconn:
+        dconn.execute("DELETE FROM meta.m_Publication_State")
+    z1 = _zip_pair(tmp_path / "empty_pub.zip", c1_sqlite, c1_duckdb)
+    r1 = restorer.restore_snapshot(str(z1))
+    assert r1.outcome == RestoreOutcome.RESTORE_VALIDATION_FAILED
+    assert r1.active_database_state == ActiveDatabaseState.PREVIOUS_PAIR_INTACT
+
+    # Case 2: SQLite has no committed runs, DuckDB has publication run-A
+    c2_dir = tmp_path / "cand_empty_cp"
+    c2_sqlite, c2_duckdb = _create_valid_pair(c2_dir, run_id="run-A")
+    conn = sqlite3.connect(str(c2_sqlite))
+    try:
+        conn.execute("DELETE FROM cp_runs")
+        conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        conn.close()
+    z2 = _zip_pair(tmp_path / "empty_cp.zip", c2_sqlite, c2_duckdb)
+    r2 = restorer.restore_snapshot(str(z2))
+    assert r2.outcome == RestoreOutcome.RESTORE_VALIDATION_FAILED
+    assert r2.active_database_state == ActiveDatabaseState.PREVIOUS_PAIR_INTACT
+
+
+def test_restore_rejects_legacy_duckdb_without_publication_marker(tmp_path: Path) -> None:
+    """DuckDB archives missing meta.m_Publication_State are blocked from automatic restore."""
+    live_dir = tmp_path / "live_legacy"
+    live_sqlite, live_duckdb = _create_valid_pair(live_dir, run_id="run-live")
+
+    legacy_dir = tmp_path / "cand_legacy"
+    legacy_sqlite, legacy_duckdb = _create_valid_pair(
+        legacy_dir, run_id="run-legacy", include_publication_marker=False
+    )
+    with duckdb.connect(str(legacy_duckdb)) as dconn:
+        dconn.execute("DROP TABLE meta.m_Publication_State")
+    legacy_zip = _zip_pair(tmp_path / "legacy.zip", legacy_sqlite, legacy_duckdb)
+
+    restorer = SnapshotRestorer(str(live_dir), str(live_sqlite), str(live_duckdb))
+    res = restorer.restore_snapshot(str(legacy_zip))
+    assert res.outcome == RestoreOutcome.RESTORE_VALIDATION_FAILED
+    assert res.active_database_state == ActiveDatabaseState.PREVIOUS_PAIR_INTACT
+    assert res.error_message is not None
+    assert "m_Publication_State" in res.error_message
+
+
+def test_interrupted_restore_journal_blocks_startup_control_plane_and_backup(
+    tmp_path: Path,
+) -> None:
+    """Interrupted restore journal prevents creating a fresh SQLite DB on startup, open, or backup."""
+    base_dir = tmp_path / "interrupted_restore"
+    sqlite_path, duckdb_path = _create_valid_pair(base_dir, run_id="run-orig")
+    duck_hash = _sha256(duckdb_path)
+
+    # Simulate restore killed right after original SQLite was renamed to backup.
+    bak_sqlite = base_dir / f"{sqlite_path.name}.restore_bak.abcd1234"
+    os.replace(sqlite_path, bak_sqlite)
+    journal = base_dir / ".pfetl_restore_journal.abcd1234.json"
+    journal.write_text('{"status": "BACKING_UP"}', encoding="utf-8")
+
+    # 1. Pipeline startup must fail closed without creating a fresh SQLite file.
+    cfg = Settings()
+    cfg.database.target_db_base_path = str(base_dir)
+    duck_mgr = DuckDBManager(str(base_dir), cfg.database.target_db_name)
+    lifecycle = RunLifecycleCoordinator(cfg, NullEventQueue(), duck_mgr)
+    with pytest.raises(RuntimeError, match="unresolved interrupted restore"):
+        lifecycle.initialize()
+    assert not sqlite_path.exists()
+
+    # 2. Direct ControlPlane.open must fail closed without creating a fresh SQLite file.
+    cp = ControlPlane(str(base_dir), cfg.database.raw_document_store_name)
+    with pytest.raises(RuntimeError, match="unresolved interrupted restore"):
+        cp.open()
+    assert not sqlite_path.exists()
+
+    # 3. Backup must refuse to snapshot while restore artifacts are unresolved.
+    mgr = SystemBackupManager(str(base_dir))
+    snap_res = mgr.create_snapshot()
+    assert snap_res.is_success is False
+    assert snap_res.error_message is not None
+    assert "unresolved interrupted restore" in snap_res.error_message
+
+    # Evidence must stay completely intact.
+    assert journal.exists()
+    assert bak_sqlite.exists()
+    assert _sha256(duckdb_path) == duck_hash

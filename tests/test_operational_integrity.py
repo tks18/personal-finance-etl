@@ -163,6 +163,12 @@ def test_snapshot_and_restore_round_trip(
     restore_res = engine.restore_database_detailed(str(cfg_path), snap_res.zip_path)
     assert restore_res.is_success is True
 
+    # Verify no spurious SQLite or DuckDB WAL/SHM sidecars remain after a clean restore
+    sqlite_file = base_dir / cfg.database.raw_document_store_name
+    assert not Path(f"{sqlite_file}-wal").exists()
+    assert not Path(f"{sqlite_file}-shm").exists()
+    assert not Path(f"{duckdb_file}.wal").exists()
+
     # Verify restoration restored original contents
     conn_v = duckdb.connect(str(duckdb_file), read_only=True)
     row = conn_v.execute("SELECT run_id FROM meta.m_Publication_State").fetchone()
