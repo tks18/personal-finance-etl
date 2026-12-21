@@ -5,15 +5,15 @@ raw_document_store_name = "Raw_Documents.sqlite"
 disable_file_discoverer = false
 
 [sources]
-household_database = "D:/Python Projects/personal-finance-etl/tests/fixtures/household"
-statements_root = "D:/Python Projects/personal-finance-etl/tests/fixtures/statements"
-column_master = "D:/Python Projects/personal-finance-etl/tests/fixtures/references/column_master.csv"
-mutual_fund_instrument_mapping = "D:/Python Projects/personal-finance-etl/tests/fixtures/references/mutual_fund_instrument_mapping.csv"
-instrument_master = "D:/Python Projects/personal-finance-etl/tests/fixtures/references/instrument_master.csv"
-benchmark_master = "D:/Python Projects/personal-finance-etl/tests/fixtures/references/benchmark_master.csv"
-currency_reference = "D:/Python Projects/personal-finance-etl/tests/fixtures/references/currency_reference.csv"
-financial_year_parameters = "D:/Python Projects/personal-finance-etl/tests/fixtures/references/financial_year_parameters.csv"
-opening_balances = "D:/Python Projects/personal-finance-etl/tests/fixtures/references/opening_balances.csv"
+household_database = "household"
+statements_root = "statements"
+column_master = "references/column_master.csv"
+mutual_fund_instrument_mapping = "references/mutual_fund_instrument_mapping.csv"
+instrument_master = "references/instrument_master.csv"
+benchmark_master = "references/benchmark_master.csv"
+currency_reference = "references/currency_reference.csv"
+financial_year_parameters = "references/financial_year_parameters.csv"
+opening_balances = "references/opening_balances.csv"
 
 [statement_patterns]
 stock_pl = "Stock PL Statements"
