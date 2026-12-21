@@ -87,19 +87,19 @@ class ServiceContainer:
     def create_duckdb_manager(self, cfg: Settings) -> DuckDBManager:
         """Instantiate a DuckDBManager bound to the configured database path."""
         return DuckDBManager(
-            cfg.database.target_db_base_path,
+            cfg.resolved_base_path,
             cfg.database.target_db_name,
             threads=cfg.performance.duckdb_threads,
         )
 
     def create_control_plane(self, cfg: Settings) -> ControlPlane:
         """Instantiate a ControlPlane bound to the configured SQLite document store."""
-        return ControlPlane(cfg.database.target_db_base_path, cfg.database.raw_document_store_name)
+        return ControlPlane(cfg.resolved_base_path, cfg.database.raw_document_store_name)
 
     def create_backup_manager(self, cfg: Settings) -> SystemBackupManager:
         """Instantiate a SystemBackupManager bound to the active DuckDB and SQLite pair."""
         return SystemBackupManager(
-            cfg.database.target_db_base_path,
+            cfg.resolved_base_path,
             sqlite_db_name=cfg.database.raw_document_store_name,
             duckdb_name=cfg.database.target_db_name,
         )

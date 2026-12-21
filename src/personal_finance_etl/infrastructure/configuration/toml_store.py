@@ -78,6 +78,7 @@ class TomlSettingsStore:
         doc = tomlkit.parse(text)
         unwrapped = doc.unwrap()
         settings = Settings.model_validate(unwrapped)
+        settings.bind_config_source(path)
         return settings, doc
 
     def save_document(

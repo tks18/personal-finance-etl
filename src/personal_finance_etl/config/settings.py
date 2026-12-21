@@ -23,7 +23,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, cast
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 
 class HashPolicy(StrEnum):
@@ -48,7 +48,7 @@ class SourceHashPolicy(BaseModel):
         },
     )
     statements: HashPolicy = Field(
-        default=HashPolicy.NONE,
+        default=HashPolicy.CONTENT,
         description="Hash policy for broker and fund statements content verification.",
         json_schema_extra={
             "ui_widget": "choice",
@@ -519,8 +519,69 @@ class Settings(BaseModel):
     performance: PerformanceSettings = Field(default_factory=PerformanceSettings)
     market_data: MarketDataSettings = Field(default_factory=MarketDataSettings)
 
+    _config_source_path: Path | None = PrivateAttr(default=None)
+
+    def bind_config_source(self, filepath: str | os.PathLike[str] | None) -> None:
+        """Record the source TOML path for anchoring relative database and log paths."""
+        if filepath is None:
+            self._config_source_path = None
+            return
+        self._config_source_path = Path(filepath).resolve()
+
+    @property
+    def config_source_path(self) -> Path | None:
+        """Return the resolved TOML path this Settings instance was loaded from, if any."""
+        return self._config_source_path
+
+    def _has_candidate_db_files(self, directory: Path) -> bool:
+        """Return True if either configured database file exists in directory."""
+        return (directory / self.database.target_db_name).exists() or (
+            directory / self.database.raw_document_store_name
+        ).exists()
+
+    def resolve_target_db_base_path(self, config_path: str | os.PathLike[str] | None = None) -> str:
+        """Resolve database output base directory without mutating the configured TOML value.
+
+        Absolute paths are returned unchanged. Relative paths are anchored to the
+        settings TOML parent directory. If both a legacy CWD-relative warehouse and
+        a TOML-parent-relative warehouse exist at different locations, raises ValueError
+        naming both candidate paths to prevent silent warehouse switching.
+        """
+        raw_value = self.database.target_db_base_path
+        if not raw_value:
+            return raw_value
+        raw_path = Path(raw_value)
+        if raw_path.is_absolute():
+            return os.fspath(raw_path)
+
+        source_path = (
+            Path(config_path).resolve() if config_path is not None else self._config_source_path
+        )
+        if source_path is None:
+            return os.fspath(raw_path)
+
+        anchored = (source_path.parent / raw_path).resolve()
+        legacy_cwd = (Path.cwd() / raw_path).resolve()
+        if (
+            anchored != legacy_cwd
+            and self._has_candidate_db_files(anchored)
+            and self._has_candidate_db_files(legacy_cwd)
+        ):
+            raise ValueError(
+                "Ambiguous relative database.target_db_base_path: both the settings-anchored "
+                f"directory ('{anchored}') and the working-directory-relative directory "
+                f"('{legacy_cwd}') contain PFETL database files. Pin an explicit absolute path "
+                "in database.target_db_base_path before continuing."
+            )
+        return os.fspath(anchored)
+
+    @property
+    def resolved_base_path(self) -> str:
+        """Return the resolved database base directory anchored to the source TOML parent."""
+        return self.resolve_target_db_base_path()
+
     def resolve_logs_dir(self) -> Path:
-        """Resolve the active logs directory path against target base path if relative.
+        """Resolve the active logs directory path against resolved target base path if relative.
 
         Returns
         -------
@@ -528,9 +589,10 @@ class Settings(BaseModel):
             Absolute or fully qualified Path to the forensic log directory.
         """
         raw_path = Path(self.observability.logs_directory)
-        if raw_path.is_absolute() or not self.database.target_db_base_path:
+        base_path = self.resolved_base_path
+        if raw_path.is_absolute() or not base_path:
             return raw_path
-        return Path(self.database.target_db_base_path) / raw_path
+        return Path(base_path) / raw_path
 
     @classmethod
     def from_toml(cls, filepath: str | os.PathLike[str]) -> Settings:
@@ -553,7 +615,15 @@ class Settings(BaseModel):
         with open(path_str, "rb") as f:
             data = tomllib.load(f)
 
-        return cls(**data)
+        instance = cls(**data)
+        instance.bind_config_source(path_str)
+        # Validate eagerly on load when a relative path is ambiguous across legacy CWD and TOML parent
+        if (
+            instance.database.target_db_base_path
+            and not Path(instance.database.target_db_base_path).is_absolute()
+        ):
+            _ = instance.resolved_base_path
+        return instance
 
     def validate_config(self) -> None:
         """Validate that all necessary files and folders exist before starting.
@@ -583,12 +653,24 @@ class Settings(BaseModel):
         if not self.database.target_db_base_path:
             errors.append("target_db_base_path is empty in configuration.")
 
+        base_anchor = self._config_source_path.parent if self._config_source_path else None
+
+        def _resolve_source(raw: str) -> str:
+            if not raw or not base_anchor:
+                return raw
+            candidate = Path(raw)
+            if candidate.is_absolute():
+                return raw
+            return os.fspath((base_anchor / candidate).resolve())
+
         for name, path in required_dirs:
-            if not path or not os.path.isdir(path):
+            resolved = _resolve_source(path)
+            if not resolved or not os.path.isdir(resolved):
                 errors.append(f"Directory {name} not found: '{path}'")
 
         for name, path in required_files:
-            if not path or not os.path.isfile(path):
+            resolved = _resolve_source(path)
+            if not resolved or not os.path.isfile(resolved):
                 errors.append(f"File {name} not found: '{path}'")
 
         if errors:

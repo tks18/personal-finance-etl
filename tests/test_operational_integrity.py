@@ -12,7 +12,6 @@ Owns
 from __future__ import annotations
 
 import ast
-import sqlite3
 from datetime import date
 from pathlib import Path
 
@@ -40,11 +39,13 @@ from personal_finance_etl.domain.household.transforms.transactions import (
 from personal_finance_etl.domain.investments.reconciliation.engine import (
     ReconciliationEngine,
 )
+from personal_finance_etl.infrastructure.control_plane.connection import SQLiteManager
 from personal_finance_etl.infrastructure.observability import JsonlForensicSink
 from personal_finance_etl.infrastructure.observability.redaction import (
     fingerprint_config,
     fingerprint_rules,
 )
+from personal_finance_etl.infrastructure.warehouse.connection import DuckDBManager
 
 SRC_ROOT = Path(__file__).resolve().parent.parent / "src" / "personal_finance_etl"
 
@@ -120,19 +121,32 @@ def test_snapshot_and_restore_round_trip(
     cfg, cfg_path = isolated_config
     engine = PersonalFinanceEngine()
 
-    # Create valid database files in target_db_base_path
-    base_dir = Path(cfg.database.target_db_base_path)
+    # Create valid PFETL database pair in target_db_base_path
+    base_dir = Path(cfg.resolved_base_path)
     base_dir.mkdir(parents=True, exist_ok=True)
     duckdb_file = base_dir / cfg.database.target_db_name
-    sqlite_file = base_dir / cfg.database.raw_document_store_name
 
-    conn_d = duckdb.connect(str(duckdb_file))
-    conn_d.execute("CREATE TABLE test_table (id INT); INSERT INTO test_table VALUES (42);")
-    conn_d.close()
+    duck_mgr = DuckDBManager(str(base_dir), cfg.database.target_db_name)
+    duck_mgr.open()
+    try:
+        duck_mgr.ensure_schemas()
+        duck_mgr.conn.execute(
+            "INSERT INTO meta.m_Publication_State (run_id, published_at, schema_version, status) "
+            "VALUES ('run-snap-001', CURRENT_TIMESTAMP, 'v3', 'COMMITTED')"
+        )
+    finally:
+        duck_mgr.close()
 
-    conn_s = sqlite3.connect(str(sqlite_file))
-    conn_s.executescript("CREATE TABLE test_table (id INT); INSERT INTO test_table VALUES (42);")
-    conn_s.close()
+    sqlite_mgr = SQLiteManager(str(base_dir), cfg.database.raw_document_store_name)
+    sqlite_mgr.open()
+    try:
+        sqlite_mgr.ensure_schema()
+        sqlite_mgr.conn.execute(
+            "INSERT INTO cp_runs (run_id, started_at, finished_at, status, commit_state) "
+            "VALUES ('run-snap-001', '2026-12-21T00:00:00', '2026-12-21T00:01:00', 'SUCCESS', 'FULLY_COMMITTED')"
+        )
+    finally:
+        sqlite_mgr.close()
 
     # 1. Snapshot
     snap_res = engine.snapshot_database_detailed(str(cfg_path))
@@ -142,7 +156,7 @@ def test_snapshot_and_restore_round_trip(
 
     # Mutate database
     conn_m = duckdb.connect(str(duckdb_file))
-    conn_m.execute("DROP TABLE test_table;")
+    conn_m.execute("DELETE FROM meta.m_Publication_State;")
     conn_m.close()
 
     # 2. Restore
@@ -150,10 +164,10 @@ def test_snapshot_and_restore_round_trip(
     assert restore_res.is_success is True
 
     # Verify restoration restored original contents
-    conn_v = duckdb.connect(str(duckdb_file))
-    row = conn_v.execute("SELECT id FROM test_table").fetchone()
+    conn_v = duckdb.connect(str(duckdb_file), read_only=True)
+    row = conn_v.execute("SELECT run_id FROM meta.m_Publication_State").fetchone()
     conn_v.close()
-    assert row == (42,)
+    assert row == ("run-snap-001",)
 
 
 def test_configuration_fingerprint_sensitivity(

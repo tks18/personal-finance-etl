@@ -836,7 +836,7 @@ class PipelineExecutor:
         )
 
         meta_layer = MetaLayer(self.db_manager, self.cfg, self.rules)
-        meta_layer.load(self.dfs, cp=cp)
+        meta_layer.load(self.dfs, cp=cp, run_id=cp.active_run_id)
 
     def execute_phases(self, cp: ControlPlane, run_id: str) -> None:
         """Execute all five sequential ETL pipeline phases.

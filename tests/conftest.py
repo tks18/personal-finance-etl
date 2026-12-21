@@ -16,6 +16,7 @@ Does not own
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -66,21 +67,63 @@ def mock_rules(test_rules_path: Path) -> FinancialRules:
 
 @pytest.fixture
 def isolated_config(tmp_path: Path, test_config_path: Path) -> tuple[Settings, Path]:
-    """Provide isolated Settings pointing database outputs to tmp_path."""
-    cfg = Settings.from_toml(str(test_config_path))
-    cfg.database.target_db_base_path = str(tmp_path / "outputs")
-    (tmp_path / "outputs").mkdir(parents=True, exist_ok=True)
+    """Provide isolated Settings pointing database outputs to tmp_path and resolved fixture sources."""
+    fixtures_root = FIXTURES_DIR.resolve()
+    outputs_dir = tmp_path / "outputs"
+    outputs_dir.mkdir(parents=True, exist_ok=True)
     temp_cfg_path = tmp_path / "config.toml"
-    import re
 
     raw_cfg = test_config_path.read_text(encoding="utf-8")
-    isolated_target = str(tmp_path / "outputs").replace("\\", "/")
+    isolated_target = outputs_dir.as_posix()
     updated_cfg = re.sub(
         r'target_db_base_path\s*=\s*"[^"]*"',
         f'target_db_base_path = "{isolated_target}"',
         raw_cfg,
     )
+
+    # Rewrite only the [sources] section so keys with the same name in [hash_policy] stay untouched.
+    def _rewrite_sources_section(section_match: re.Match[str]) -> str:
+        body = section_match.group(1)
+        for key in source_keys:
+            m = re.search(rf'^({key}\s*=\s*)"([^"]*)"', body, flags=re.MULTILINE)
+            if m:
+                raw_val = m.group(2)
+                src_path = Path(raw_val)
+                resolved_src = (
+                    src_path.resolve()
+                    if src_path.is_absolute()
+                    else (fixtures_root / src_path).resolve()
+                )
+                body = re.sub(
+                    rf'^({key}\s*=\s*)"[^"]*"',
+                    f'{m.group(1)}"{resolved_src.as_posix()}"',
+                    body,
+                    count=1,
+                    flags=re.MULTILINE,
+                )
+        return f"[sources]{body}"
+
+    source_keys = (
+        "household_database",
+        "statements_root",
+        "column_master",
+        "mutual_fund_instrument_mapping",
+        "instrument_master",
+        "benchmark_master",
+        "currency_reference",
+        "financial_year_parameters",
+        "opening_balances",
+    )
+    updated_cfg = re.sub(
+        r"\[sources\](.*?)(?=\n\[|\Z)",
+        _rewrite_sources_section,
+        updated_cfg,
+        count=1,
+        flags=re.DOTALL,
+    )
+
     temp_cfg_path.write_text(updated_cfg, encoding="utf-8")
+    cfg = Settings.from_toml(str(temp_cfg_path))
     return cfg, temp_cfg_path
 
 
@@ -152,4 +195,3 @@ def tk_root() -> Any:
         root.destroy()
     except Exception:
         pass
-

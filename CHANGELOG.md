@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [13.0.1](https://github.com/tks18/personal-finance-etl/compare/13.0.0...13.0.1) (2026-12-21)
+
+
+### Tests 🧪
+
+* **fixtures:** remove hardcoded paths and add recovery test suite ([373a2d7](https://github.com/tks18/personal-finance-etl/commit/373a2d7363d8fecc1d4f8dae0604221384550405))
+
+
+### Bug Fixes 🛠
+
+* **lock:** acquire lock before opening stores and probe os lock ([ade609c](https://github.com/tks18/personal-finance-etl/commit/ade609cfe55da3a392f13aed9bd4fc683f548775))
+* **ops:** enforce spawn pool context and verify date parsing ([d4fb32b](https://github.com/tks18/personal-finance-etl/commit/d4fb32b45126d5954616954bc32dc16dc7c85067))
+* **paths:** anchor relative db path to settings parent dir ([0c1434a](https://github.com/tks18/personal-finance-etl/commit/0c1434ab37e4e1a2b70b41bbd389b43bc62cecb0))
+* **recovery:** make database swap crash-safe with journal ([9f4ba43](https://github.com/tks18/personal-finance-etl/commit/9f4ba43754f9e19a7ce526d42f519a7f7365c4ca))
+* **recovery:** make split commits durably recoverable ([3e01e32](https://github.com/tks18/personal-finance-etl/commit/3e01e32acfdb2bf14455af1b39ec086199ada016))
+* **recovery:** validate snapshot candidates before restore ([732a311](https://github.com/tks18/personal-finance-etl/commit/732a311a7e733e41874739debf8e5fdff4d1f6c1))
+
 ## [13.0.0](https://github.com/tks18/personal-finance-etl/compare/12.3.5...13.0.0) (2026-12-20)
 
 

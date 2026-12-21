@@ -98,10 +98,11 @@ class ControlPlane:
                 self._lock_acquired = False
             self.active_run_id = None
 
-    def ensure_schema(self) -> None:
-        """Initialize database schema, apply migrations, and recover interrupted runs."""
+    def ensure_schema(self, *, recover_stale: bool = True) -> None:
+        """Initialize database schema, apply migrations, and optionally recover interrupted runs."""
         self.db.ensure_schema()
-        self.runs.recover_stale_runs()
+        if recover_stale:
+            self.runs.recover_stale_runs()
 
     def begin_transaction(self) -> None:
         """Begin an immediate SQLite transaction."""
