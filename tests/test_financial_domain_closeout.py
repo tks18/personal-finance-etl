@@ -1,0 +1,549 @@
+# pyright: reportUnknownMemberType=false
+# pyright: reportUnknownVariableType=false
+"""Production-path regression tests for financial domain calculations and semantics.
+
+Covers
+------
+- Taxpayer-wide shared annual eligible domestic equity LTCG exemption allocation,
+  prior realisations, exhausted allowance, non-eligible buckets, mixed STCG/LTCG,
+  signed realised loss offsets, FY boundaries, explicit zero exemption, and missing rates.
+- Rebuilding after-tax terminals and liquidation-adjusted XIRR across portfolio/groups.
+- Removal of misleading realised-as-unrealised FY tax summary alias columns.
+- Running maximum drawdown calculation over recovery and monotonic series.
+- Liquidation-adjusted XIRR propagation when tax values are zero or unavailable.
+- FIRE conditional survival probability when zero paths reach FI within horizon.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+import numpy as np
+import polars as pl
+import pytest
+
+from personal_finance_etl.config.financial_rules import FinancialRules
+from personal_finance_etl.domain.fire.simulation.kernel import _run_mc_simulations_numba
+from personal_finance_etl.domain.investments.contracts import CashflowDict, RealizedEventDict
+from personal_finance_etl.domain.investments.performance.xirr import (
+    PortfolioXIRRCalculator,
+    calculate_xirr,
+)
+from personal_finance_etl.domain.investments.portfolio.analytics import (
+    AdvancedAnalyticsCalculator,
+    HarvestRecommendationCalculator,
+)
+from personal_finance_etl.domain.investments.portfolio.liquidation_tax import (
+    allocate_portfolio_liquidation_tax,
+    compute_fy_eligible_realized_tax,
+    is_eligible_equity_ltcg,
+    rebuild_after_tax_terminals,
+)
+from personal_finance_etl.domain.market.macro import FYMacroParametersTable
+from personal_finance_etl.domain.tax.events.schema import TAX_EVENT_SCHEMA
+from personal_finance_etl.domain.tax.reconciliation.reconciler import TaxGoldFormatter
+from personal_finance_etl.domain.tax.reconciliation.schemas import TAX_YEAR_SUMMARY_SCHEMA
+from personal_finance_etl.infrastructure.warehouse.schema.gold import GOLD_DDL
+
+
+def _make_fy_table(
+    rules: FinancialRules,
+    *,
+    exemption: float = 125_000.0,
+    equity_ltcg_rate: float = 0.10,
+) -> FYMacroParametersTable:
+    df = pl.DataFrame(
+        {
+            "FY": ["2024-25", "2025-26"],
+            "FY_Start_Date": ["2024-04-01", "2025-04-01"],
+            "FY_End_Date": ["2025-03-31", "2026-03-31"],
+            "Debt_MF_Cutoff_Date": ["2023-04-01", "2023-04-01"],
+            "Equity_Listed_LTCG": [equity_ltcg_rate, equity_ltcg_rate],
+            "Equity_Listed_STCG": [0.15, 0.15],
+            "Equity_Unlisted_LTCG": [0.10, 0.10],
+            "Equity_Unlisted_STCG": [0.30, 0.30],
+            "Debt_MF_Pre_Cutoff_LTCG": [0.10, 0.10],
+            "Debt_MF_Pre_Cutoff_STCG": [0.30, 0.30],
+            "Debt_MF_Post_Cutoff_LTCG": [0.30, 0.30],
+            "Debt_MF_Post_Cutoff_STCG": [0.30, 0.30],
+            "Other_Debt_LTCG": [0.10, 0.10],
+            "Other_Debt_STCG": [0.30, 0.30],
+            "REIT_LTCG": [0.10, 0.10],
+            "REIT_STCG": [0.15, 0.15],
+            "Gold_LTCG": [0.10, 0.10],
+            "Gold_STCG": [0.30, 0.30],
+            "SGB_LTCG": [0.0, 0.0],
+            "SGB_STCG": [0.30, 0.30],
+            "Default_LTCG": [0.10, 0.10],
+            "Default_STCG": [0.30, 0.30],
+            "Equity_LTCG_Exemption": [exemption, exemption],
+            "Risk_Free_Rate": [0.07, 0.07],
+            "Inflation_Rate": [0.05, 0.05],
+            "Estimated_Ordinary_Income_Tax_Rate": [0.30, 0.30],
+        }
+    )
+    return FYMacroParametersTable(df, rules=rules)
+
+
+def _lot_row(
+    *,
+    closing_date: date,
+    isin: str,
+    lot_id: str,
+    holding_type: str = "LTCG",
+    tax_type: str = "equity",
+    tax_subtype: str = "listed",
+    tax_rate: float | None = 0.10,
+    unreal_ltcg: float = 0.0,
+    unreal_stcg: float = 0.0,
+    pnl: float | None = None,
+    close_value: float = 200_000.0,
+) -> dict[str, Any]:
+    effective_pnl = pnl if pnl is not None else (unreal_ltcg + unreal_stcg)
+    return {
+        "Closing_Date": closing_date,
+        "ISIN": isin,
+        "Lot_ID": lot_id,
+        "Holding_Type": holding_type,
+        "TAX_TYPE": tax_type,
+        "TAX_SUBTYPE": tax_subtype,
+        "Tax_Rate": tax_rate,
+        "Unrealized_LTCG": unreal_ltcg,
+        "Unrealized_STCG": unreal_stcg,
+        "P/L": effective_pnl,
+        "Close_Value": close_value,
+        "LTCG_Tax_If_Sold": 0.0,
+        "STCG_Tax_If_Sold": 0.0,
+        "After_Tax_PL": effective_pnl,
+        "After_Tax_Close_Value": close_value,
+    }
+
+
+def _realized_event(
+    *,
+    disposal_date: date,
+    gain_loss: float,
+    holding_type: str = "LTCG",
+    tax_type: str = "equity",
+    tax_subtype: str = "listed",
+    applied_rate: float = 0.10,
+) -> RealizedEventDict:
+    return {
+        "Realized_Event_ID": f"RE_{disposal_date.isoformat()}_{gain_loss}",
+        "Disposal_Date": disposal_date,
+        "Realized_Gain_Loss": gain_loss,
+        "Holding_Type": holding_type,
+        "Tax_Type": tax_type,
+        "Tax_Subtype": tax_subtype,
+        "Applied_Rate": applied_rate,
+        "Estimated_Tax": max(0.0, gain_loss) * applied_rate,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Shared annual eligible equity LTCG allowance and liquidation tax allocation
+# ---------------------------------------------------------------------------
+
+
+def test_shared_allowance_allocated_proportionally_across_two_lots(
+    mock_rules: FinancialRules,
+) -> None:
+    """Two eligible lots each +100k, E=125k, r=10% => total tax 7,500 (3,750 each)."""
+    fy_table = _make_fy_table(mock_rules, exemption=125_000.0, equity_ltcg_rate=0.10)
+    d = date(2025, 6, 15)
+    df = pl.DataFrame(
+        [
+            _lot_row(closing_date=d, isin="INE001", lot_id="L1", unreal_ltcg=100_000.0),
+            _lot_row(closing_date=d, isin="INE002", lot_id="L2", unreal_ltcg=100_000.0),
+        ]
+    )
+    out = allocate_portfolio_liquidation_tax(df, fy_table, realized_events=[])
+    taxes = out["LTCG_Tax_If_Sold"].to_list()
+    assert taxes == pytest.approx([3_750.0, 3_750.0])
+    assert sum(taxes) == pytest.approx(7_500.0)
+    assert out["After_Tax_PL"].to_list() == pytest.approx([96_250.0, 96_250.0])
+    assert out["After_Tax_Close_Value"].to_list() == pytest.approx([196_250.0, 196_250.0])
+    # Pre-tax P/L and Close_Value must remain untouched.
+    assert out["P/L"].to_list() == [100_000.0, 100_000.0]
+    assert out["Close_Value"].to_list() == [200_000.0, 200_000.0]
+
+
+def test_prior_realisation_exhaustion_and_signed_loss_offsets(
+    mock_rules: FinancialRules,
+) -> None:
+    """Verify prior realisation, exhausted allowance, and signed same-regime loss offset."""
+    fy_table = _make_fy_table(mock_rules, exemption=125_000.0, equity_ltcg_rate=0.10)
+    d = date(2025, 7, 1)
+    df = pl.DataFrame([_lot_row(closing_date=d, isin="INE001", lot_id="L1", unreal_ltcg=100_000.0)])
+
+    # Prior realised 100k => remaining allowance 25k => incremental tax 7,500
+    ev_partial = [_realized_event(disposal_date=date(2025, 5, 1), gain_loss=100_000.0)]
+    out_partial = allocate_portfolio_liquidation_tax(df, fy_table, ev_partial)
+    assert out_partial["LTCG_Tax_If_Sold"][0] == pytest.approx(7_500.0)
+    assert compute_fy_eligible_realized_tax(ev_partial, fy_table)["2025-26"] == pytest.approx(
+        (10_000.0, 0.0)
+    )
+
+    # Exhausted allowance: R=150k => realised tax 2,500, incremental tax 10,000
+    ev_exhausted = [_realized_event(disposal_date=date(2025, 5, 1), gain_loss=150_000.0)]
+    out_exhausted = allocate_portfolio_liquidation_tax(df, fy_table, ev_exhausted)
+    assert out_exhausted["LTCG_Tax_If_Sold"][0] == pytest.approx(10_000.0)
+    assert compute_fy_eligible_realized_tax(ev_exhausted, fy_table)["2025-26"] == pytest.approx(
+        (15_000.0, 2_500.0)
+    )
+
+    # Signed loss: +100k and -40k => R=60k => remaining 65k => incremental tax 3,500
+    ev_signed = [
+        _realized_event(disposal_date=date(2025, 5, 1), gain_loss=100_000.0),
+        _realized_event(disposal_date=date(2025, 6, 1), gain_loss=-40_000.0),
+    ]
+    out_signed = allocate_portfolio_liquidation_tax(df, fy_table, ev_signed)
+    assert out_signed["LTCG_Tax_If_Sold"][0] == pytest.approx(3_500.0)
+
+
+def test_non_eligible_mixed_stcg_fy_boundary_and_zero_exemption(
+    mock_rules: FinancialRules,
+) -> None:
+    """Non-eligible buckets never receive allowance; FY boundary isolates March 31 vs April 1."""
+    fy_table = _make_fy_table(mock_rules, exemption=125_000.0, equity_ltcg_rate=0.10)
+    d = date(2025, 6, 15)
+
+    # Foreign, unlisted, debt, and gold LTCG each +100k at 10% => 10,000 each (no allowance)
+    df_ineligible = pl.DataFrame(
+        [
+            _lot_row(
+                closing_date=d,
+                isin="US1",
+                lot_id="L1",
+                tax_type="equity",
+                tax_subtype="foreign",
+                unreal_ltcg=100_000.0,
+            ),
+            _lot_row(
+                closing_date=d,
+                isin="UN1",
+                lot_id="L2",
+                tax_type="equity",
+                tax_subtype="unlisted",
+                unreal_ltcg=100_000.0,
+            ),
+            _lot_row(
+                closing_date=d,
+                isin="DT1",
+                lot_id="L3",
+                tax_type="debt",
+                tax_subtype="mf_pre",
+                unreal_ltcg=100_000.0,
+            ),
+            _lot_row(
+                closing_date=d,
+                isin="GD1",
+                lot_id="L4",
+                tax_type="gold",
+                tax_subtype="",
+                unreal_ltcg=100_000.0,
+            ),
+            _lot_row(
+                closing_date=d,
+                isin="EQ1",
+                lot_id="L5",
+                holding_type="STCG",
+                tax_type="equity",
+                tax_subtype="listed",
+                tax_rate=0.15,
+                unreal_stcg=50_000.0,
+            ),
+        ]
+    )
+    out = allocate_portfolio_liquidation_tax(df_ineligible, fy_table, realized_events=[])
+    assert out.filter(pl.col("ISIN") == "US1")["LTCG_Tax_If_Sold"][0] == pytest.approx(10_000.0)
+    assert out.filter(pl.col("ISIN") == "UN1")["LTCG_Tax_If_Sold"][0] == pytest.approx(10_000.0)
+    assert out.filter(pl.col("ISIN") == "DT1")["LTCG_Tax_If_Sold"][0] == pytest.approx(10_000.0)
+    assert out.filter(pl.col("ISIN") == "GD1")["LTCG_Tax_If_Sold"][0] == pytest.approx(10_000.0)
+    assert out.filter(pl.col("ISIN") == "EQ1")["STCG_Tax_If_Sold"][0] == pytest.approx(7_500.0)
+
+    # Prior FY March 31 realisation must NOT consume new FY allowance on April 1.
+    ev_prev_fy = [_realized_event(disposal_date=date(2025, 3, 31), gain_loss=200_000.0)]
+    df_new_fy = pl.DataFrame(
+        [_lot_row(closing_date=date(2025, 4, 1), isin="EQ2", lot_id="L1", unreal_ltcg=100_000.0)]
+    )
+    out_new_fy = allocate_portfolio_liquidation_tax(df_new_fy, fy_table, ev_prev_fy)
+    assert out_new_fy["LTCG_Tax_If_Sold"][0] == pytest.approx(0.0)
+
+    # Future disposal must NOT leak backwards into earlier valuation date.
+    ev_future = [_realized_event(disposal_date=date(2025, 8, 1), gain_loss=200_000.0)]
+    out_before_future = allocate_portfolio_liquidation_tax(df_new_fy, fy_table, ev_future)
+    assert out_before_future["LTCG_Tax_If_Sold"][0] == pytest.approx(0.0)
+
+    # Known zero exemption explicitly configured must be respected.
+    fy_zero = _make_fy_table(mock_rules, exemption=0.0, equity_ltcg_rate=0.10)
+    out_zero = allocate_portfolio_liquidation_tax(df_new_fy, fy_zero, realized_events=[])
+    assert out_zero["LTCG_Tax_If_Sold"][0] == pytest.approx(10_000.0)
+
+    # Missing rate leaves tax and after-tax value as None (never silently zero).
+    df_missing_rate = pl.DataFrame(
+        [
+            _lot_row(
+                closing_date=d,
+                isin="EQ3",
+                lot_id="L1",
+                tax_rate=None,
+                unreal_ltcg=100_000.0,
+            )
+        ]
+    )
+    out_missing = allocate_portfolio_liquidation_tax(df_missing_rate, fy_table, realized_events=[])
+    assert out_missing["LTCG_Tax_If_Sold"][0] is None
+    assert out_missing["After_Tax_Close_Value"][0] is None
+    terminals = rebuild_after_tax_terminals(out_missing, None)
+    assert terminals["__portfolio__"][d] is None
+
+
+def test_eligibility_and_harvest_stepup_strict_listed_equity(mock_rules: FinancialRules) -> None:
+    """Only domestic listed equity LTCG qualifies for eligibility and step-up candidates."""
+    assert is_eligible_equity_ltcg("equity", "listed", "LTCG") is True
+    assert is_eligible_equity_ltcg("equity", "unlisted", "LTCG") is False
+    assert is_eligible_equity_ltcg("equity", "foreign", "LTCG") is False
+    assert is_eligible_equity_ltcg("equity", "listed", "STCG") is False
+    assert is_eligible_equity_ltcg("debt", "listed", "LTCG") is False
+
+    lf = pl.LazyFrame(
+        {
+            "Holding_Type": ["LTCG", "LTCG"],
+            "TAX_TYPE": ["equity", "equity"],
+            "TAX_SUBTYPE": ["listed", "unlisted"],
+            "Unrealized_LTCG": [50_000.0, 50_000.0],
+            "Equity_LTCG_Exemption": [125_000.0, 125_000.0],
+            "Unrealized_Loss": [0.0, 0.0],
+            "Days_To_LTCG": [0, 0],
+            "P/L": [50_000.0, 50_000.0],
+        }
+    )
+    res = HarvestRecommendationCalculator.calculate(lf, mock_rules).collect()
+    assert res["Stepup_Eligible"].to_list() == [True, False]
+
+
+# ---------------------------------------------------------------------------
+# Separation of realised tax summary from unrealised exposure
+# ---------------------------------------------------------------------------
+
+
+def test_tax_year_summary_drops_misleading_exposure_aliases() -> None:
+    """Removed alias columns are absent from schema, formatted output, and Gold DDL."""
+    removed = (
+        "Indicative_Unrealized_Tax_Liability",
+        "Indicative_Harvestable_Tax_Savings",
+        "Indicative_Net_Tax_Exposure",
+    )
+    for col in removed:
+        assert col not in TAX_YEAR_SUMMARY_SCHEMA
+        assert col not in GOLD_DDL
+
+    df_events = pl.DataFrame(
+        [
+            {
+                "Tax_Event_ID": "E1",
+                "FY": "2025-26",
+                "Event_Date": date(2025, 6, 1),
+                "Source_Type": "LEDGER",
+                "Source_ID": "S1",
+                "Income_Head": "Salary",
+                "Tax_Sub_Head": "Salary",
+                "Amount_INR": 100_000.0,
+                "Applied_Rate": 0.30,
+                "Estimated_Tax": 30_000.0,
+                "CURRENCY_ID": "INR_INR",
+                "Tax_Status": "READY",
+                "Tax_Status_Reason": None,
+                "ISIN": None,
+                "Lot_ID": None,
+            },
+            {
+                "Tax_Event_ID": "E2",
+                "FY": "2025-26",
+                "Event_Date": date(2025, 7, 1),
+                "Source_Type": "QUANT",
+                "Source_ID": "Q1",
+                "Income_Head": "Capital Gains",
+                "Tax_Sub_Head": "Equity LTCG",
+                "Amount_INR": 100_000.0,
+                "Applied_Rate": 0.10,
+                "Estimated_Tax": 9_750.0,
+                "CURRENCY_ID": "INR_INR",
+                "Tax_Status": "READY",
+                "Tax_Status_Reason": None,
+                "ISIN": "INE001",
+                "Lot_ID": "L1",
+            },
+            {
+                "Tax_Event_ID": "E3",
+                "FY": "2025-26",
+                "Event_Date": date(2025, 8, 1),
+                "Source_Type": "TAX_CREDIT",
+                "Source_ID": "TC1",
+                "Income_Head": "TAX_CREDIT",
+                "Tax_Sub_Head": "TDS",
+                "Amount_INR": -12_000.0,
+                "Applied_Rate": None,
+                "Estimated_Tax": None,
+                "CURRENCY_ID": "INR_INR",
+                "Tax_Status": "READY",
+                "Tax_Status_Reason": None,
+                "ISIN": None,
+                "Lot_ID": None,
+            },
+        ],
+        schema=TAX_EVENT_SCHEMA,
+    )
+    formatter = TaxGoldFormatter(df_events.lazy(), pl.DataFrame(), pl.DataFrame())
+    summary = formatter.format_tax_year_summary().collect()
+    for col in removed:
+        assert col not in summary.columns
+    assert summary["Total_Indicative_Tax_Liability"][0] == pytest.approx(39_750.0)
+    assert summary["Indicative_Net_Tax_Payable"][0] == pytest.approx(27_750.0)
+
+
+# ---------------------------------------------------------------------------
+# Running maximum drawdown
+# ---------------------------------------------------------------------------
+
+
+def test_max_drawdown_tracks_historical_minimum_through_recovery(
+    mock_rules: FinancialRules,
+) -> None:
+    """MDD must retain peak-to-trough loss magnitude even after full recovery."""
+    fy_table = _make_fy_table(mock_rules)
+    calc = AdvancedAnalyticsCalculator(fy_table, mock_rules)
+
+    def _run_series(values: list[float]) -> list[float]:
+        dates = [date(2025, 1, i + 1) for i in range(len(values))]
+        df_port = pl.DataFrame({"Closing_Date": dates})
+        terminals = {d: {"val": v, "shadow_val": v} for d, v in zip(dates, values, strict=True)}
+        out = calc.calculate(df_port, dates, terminals, cashflows=[])
+        return out["Portfolio_Max_Drawdown"].to_list()
+
+    assert _run_series([100.0, 50.0, 100.0]) == pytest.approx([0.0, -0.5, -0.5])
+    assert _run_series([100.0, 80.0, 90.0, 60.0, 120.0]) == pytest.approx(
+        [0.0, -0.2, -0.2, -0.4, -0.4]
+    )
+    assert _run_series([100.0, 110.0, 125.0, 150.0]) == pytest.approx([0.0, 0.0, 0.0, 0.0])
+
+
+def test_max_drawdown_ignores_pure_deposit_flows(mock_rules: FinancialRules) -> None:
+    """Pure deposits/withdrawals with unchanged economic value produce zero drawdown."""
+    fy_table = _make_fy_table(mock_rules)
+    calc = AdvancedAnalyticsCalculator(fy_table, mock_rules)
+    dates = [date(2025, 1, 1), date(2025, 1, 2), date(2025, 1, 3)]
+    df_port = pl.DataFrame({"Closing_Date": dates})
+    terminals = {
+        dates[0]: {"val": 100.0, "shadow_val": 100.0},
+        dates[1]: {"val": 200.0, "shadow_val": 200.0},
+        dates[2]: {"val": 150.0, "shadow_val": 150.0},
+    }
+    cashflows: list[CashflowDict] = [
+        {"date": dates[1], "amount": -100.0},
+        {"date": dates[2], "amount": 50.0},
+    ]
+    out = calc.calculate(df_port, dates, terminals, cashflows=cashflows)
+    assert out["Portfolio_Max_Drawdown"].to_list() == pytest.approx([0.0, 0.0, 0.0])
+
+
+# ---------------------------------------------------------------------------
+# Liquidation-adjusted XIRR
+# ---------------------------------------------------------------------------
+
+
+def test_liquidation_adjusted_xirr_matches_reference_and_respects_null_tax() -> None:
+    """Portfolio_After_Tax_XIRR matches independent XIRR and returns None when tax is null."""
+    d0 = date(2024, 1, 1)
+    d1 = date(2024, 7, 1)
+    d2 = date(2025, 1, 1)
+    cashflows: list[CashflowDict] = [
+        {"date": d0, "amount": -100_000.0},
+        {"date": d1, "amount": 20_000.0},
+    ]
+    terminals = {
+        d2: {
+            "val": 120_000.0,
+            "shadow_val": 115_000.0,
+            "after_tax_val": 112_500.0,
+            "val_local": 120_000.0,
+            "shadow_val_local": 115_000.0,
+        }
+    }
+    df = PortfolioXIRRCalculator.calculate([d2], cashflows, terminals)
+    expected_at = calculate_xirr([d0, d1, d2], [-100_000.0, 20_000.0, 112_500.0]).value
+    assert df["Portfolio_After_Tax_XIRR"][0] == pytest.approx(expected_at)
+
+    # Zero liquidation tax => equals raw XIRR.
+    terminals_zero = {d2: {**terminals[d2], "after_tax_val": 120_000.0}}
+    df_zero = PortfolioXIRRCalculator.calculate([d2], cashflows, terminals_zero)
+    assert df_zero["Portfolio_After_Tax_XIRR"][0] == pytest.approx(df_zero["Portfolio_XIRR"][0])
+
+    # Explicit None after_tax_val => Portfolio_After_Tax_XIRR must remain None.
+    terminals_null: dict[date, dict[str, Any]] = {d2: {**terminals[d2], "after_tax_val": None}}
+    df_null = PortfolioXIRRCalculator.calculate([d2], cashflows, terminals_null)
+    assert df_null["Portfolio_After_Tax_XIRR"][0] is None
+
+
+# ---------------------------------------------------------------------------
+# FIRE conditional probability zero-denominator handling
+# ---------------------------------------------------------------------------
+
+
+def test_fire_conditional_probability_is_nan_when_no_path_reaches_fi() -> None:
+    """When zero Monte Carlo paths reach FI within the horizon, probability must be NaN."""
+    import numba.typed
+
+    gens = numba.typed.List()  # pyright: ignore[reportCallIssue]
+    gens.append(np.random.default_rng(42))
+
+    tm_flat = np.array([1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0], dtype=np.float64)
+    state_params = np.array([0.05, 0.01, 0.04], dtype=np.float64)
+
+    res = _run_mc_simulations_numba(
+        pv_arr=np.array([100.0], dtype=np.float64),
+        pmt_total_arr=np.array([0.0], dtype=np.float64),
+        fv_total_arr=np.array([1e12], dtype=np.float64),  # Unreachable within horizon
+        burn_total_arr=np.array([10.0], dtype=np.float64),
+        inf_rates=np.array([0.04], dtype=np.float64),
+        seed_ints=np.array([42], dtype=np.int32),
+        gens=gens,  # pyright: ignore[reportUnknownArgumentType]
+        iterations=16,
+        max_months=12,
+        vol_r=0.01,
+        mean_r=0.004,
+        swr=25.0,
+        current_age_months_arr=np.array([360], dtype=np.int32),
+        target_lifespan_months=420,
+        tm_flat=tm_flat,
+        state_bull_params=state_params,
+        state_bear_params=state_params,
+        state_stag_params=state_params,
+        hc_shock_prob=0.0,
+        hc_shock_min=1,
+        hc_shock_max=1,
+        hc_cov=0.0,
+        gp_derisk_start=0,
+        gp_rerisk_end=0,
+        gp_base_eq=0.6,
+        gp_target_eq=0.4,
+        gp_dyn_debt=False,
+        jump_prob_ann=0.0,
+        jump_mag=0.0,
+        gp_debt_ret=0.05,
+        gp_debt_vol=0.01,
+        gk_upper=1.2,
+        gk_lower=0.8,
+        gk_cut=0.9,
+        gk_raise=1.1,
+        inf_theta=0.1,
+        inf_vol_ann=0.0,
+        inf_max=0.10,
+        inf_min=0.0,
+        sorr_months=12,
+        expense_drag=0.0,
+    )
+    prob_success = res[3]
+    assert np.isnan(prob_success[0])
