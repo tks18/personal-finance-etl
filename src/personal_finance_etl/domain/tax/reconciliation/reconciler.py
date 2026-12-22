@@ -19,7 +19,7 @@ Does not own
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import polars as pl
 
@@ -57,6 +57,7 @@ class TaxGoldFormatter:
         df_income: pl.DataFrame,
         df_subcategory: pl.DataFrame,
         investment_exclusion_uids: Sequence[str] = (),
+        annual_tax_adjustments: Mapping[str, tuple[float, float | None]] | None = None,
     ) -> None:
         self.lf_events = lf_events
         self.df_income = df_income
@@ -64,9 +65,31 @@ class TaxGoldFormatter:
         self.investment_exclusion_uids = frozenset(
             str(uid).strip() for uid in investment_exclusion_uids if str(uid).strip()
         )
+        self.annual_tax_adjustments = dict(annual_tax_adjustments) if annual_tax_adjustments else {}
+
+    def _build_annual_adjustment_frame(self) -> pl.LazyFrame | None:
+        """Build FY-keyed signed annual exemption adjustment frame from modelled tax bridge."""
+        if not self.annual_tax_adjustments:
+            return None
+        rows: list[dict[str, object]] = []
+        for fy_str, (gross_eligible, modelled_eligible) in self.annual_tax_adjustments.items():
+            if modelled_eligible is None:
+                rows.append({"FY": fy_str, "_adj_val": None, "_adj_incomplete": True})
+            else:
+                rows.append(
+                    {
+                        "FY": fy_str,
+                        "_adj_val": round(modelled_eligible - gross_eligible, 4),
+                        "_adj_incomplete": False,
+                    }
+                )
+        return pl.DataFrame(
+            rows,
+            schema={"FY": pl.String, "_adj_val": pl.Float64, "_adj_incomplete": pl.Boolean},
+        ).lazy()
 
     def format_tax_year_summary(self) -> pl.LazyFrame:
-        """Return FY totals with available estimates and explicit completeness.
+        """Return FY totals with gross event tax, signed annual adjustment, and completeness.
 
         Returns
         -------
@@ -74,12 +97,83 @@ class TaxGoldFormatter:
             LazyFrame for gold.Tax_Year_Summary.
         """
         aggregated = self.lf_events.group_by("FY").agg(build_fy_agg_expressions())
+        summary = aggregated.with_columns(build_fy_completeness_columns()).drop(
+            "_Investment_Tax_Sum", "_Ledger_Tax_Sum"
+        )
+
+        adj_lf = self._build_annual_adjustment_frame()
+        if adj_lf is not None:
+            has_inv_est = pl.col("Investment_Tax_Estimate_Count") > 0
+            has_ledger_est = pl.col("Ledger_Tax_Estimate_Count") > 0
+            is_incomplete = pl.col("_adj_incomplete").fill_null(False)
+            eff_adj = (
+                pl.when(is_incomplete)
+                .then(pl.lit(None, dtype=pl.Float64))
+                .otherwise(pl.col("_adj_val").fill_null(0.0))
+            )
+            eff_inv_tax = (
+                pl.when(is_incomplete | ~has_inv_est)
+                .then(pl.lit(None, dtype=pl.Float64))
+                .otherwise(
+                    (
+                        pl.col("Gross_Estimated_Investment_Tax").fill_null(0.0)
+                        + pl.col("_adj_val").fill_null(0.0)
+                    ).round(4)
+                )
+            )
+            eff_total_liability = (
+                pl.when(is_incomplete)
+                .then(pl.lit(None, dtype=pl.Float64))
+                .when(has_inv_est | has_ledger_est)
+                .then(
+                    pl.when(has_inv_est)
+                    .then(
+                        pl.col("Gross_Estimated_Investment_Tax").fill_null(0.0)
+                        + pl.col("_adj_val").fill_null(0.0)
+                    )
+                    .otherwise(0.0)
+                    + pl.when(has_ledger_est)
+                    .then(pl.col("Total_Estimated_Ledger_Tax").fill_null(0.0))
+                    .otherwise(0.0)
+                )
+                .otherwise(pl.lit(None, dtype=pl.Float64))
+            )
+            summary = (
+                summary.join(adj_lf, on="FY", how="left")
+                .with_columns(
+                    pl.when(has_inv_est | is_incomplete)
+                    .then(eff_adj)
+                    .otherwise(pl.lit(None, dtype=pl.Float64))
+                    .alias("Annual_Exemption_Adjustment"),
+                    eff_inv_tax.alias("Total_Estimated_Investment_Tax"),
+                    pl.when(is_incomplete)
+                    .then(pl.lit(False, dtype=pl.Boolean))
+                    .otherwise(pl.col("Investment_Tax_Estimate_Complete"))
+                    .alias("Investment_Tax_Estimate_Complete"),
+                    eff_total_liability.alias("Total_Indicative_Tax_Liability"),
+                    pl.when(is_incomplete)
+                    .then(pl.lit(None, dtype=pl.Float64))
+                    .when(
+                        has_inv_est
+                        | has_ledger_est
+                        | (pl.col("Total_Tax_Credits").fill_null(0.0) != 0.0)
+                    )
+                    .then(
+                        eff_total_liability.fill_null(0.0)
+                        + pl.col("Total_Tax_Credits").fill_null(0.0)
+                    )
+                    .otherwise(pl.lit(None, dtype=pl.Float64))
+                    .alias("Indicative_Net_Tax_Payable"),
+                    pl.when(is_incomplete)
+                    .then(pl.lit(False, dtype=pl.Boolean))
+                    .otherwise(pl.col("Total_Tax_Estimate_Complete"))
+                    .alias("Total_Tax_Estimate_Complete"),
+                )
+                .drop("_adj_val", "_adj_incomplete")
+            )
+
         return (
-            aggregated.with_columns(build_fy_completeness_columns())
-            .drop("_Investment_Tax_Sum", "_Ledger_Tax_Sum")
-            .select(list(_TAX_YEAR_SUMMARY_SCHEMA))
-            .cast(_TAX_YEAR_SUMMARY_SCHEMA)
-            .sort("FY")
+            summary.select(list(_TAX_YEAR_SUMMARY_SCHEMA)).cast(_TAX_YEAR_SUMMARY_SCHEMA).sort("FY")
         )
 
     def format_tax_income_breakdown(self) -> pl.LazyFrame:

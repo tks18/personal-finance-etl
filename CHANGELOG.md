@@ -2,6 +2,32 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [13.0.3](https://github.com/tks18/personal-finance-etl/compare/13.0.2...13.0.3) (2026-12-22)
+
+
+### Docs 📃
+
+* **metrics:** qualify liquidation-adjusted xirr and methodology ([70d815b](https://github.com/tks18/personal-finance-etl/commit/70d815bae1879b057d99fd944139cf9ea8ce9b99))
+* **readme:** fix portfolio tax table name and tax bridge notes ([1fc29ae](https://github.com/tks18/personal-finance-etl/commit/1fc29aee9d70fe45aa19de823cfcc4067f5b2173))
+
+
+### Bug Fixes 🛠
+
+* **fire:** return nan when no paths reach fi horizon ([0cf06a2](https://github.com/tks18/personal-finance-etl/commit/0cf06a2210405a6a0f4ad93134fa33c1f65f436d))
+* **investments:** allocate shared annual ltcg exemption ([8098e43](https://github.com/tks18/personal-finance-etl/commit/8098e4349eeb968ab91d395e2208a533f4dc8b81))
+* **investments:** compute running minimum for max drawdown ([b0242ca](https://github.com/tks18/personal-finance-etl/commit/b0242ca42e9bc18adc90a52e0e4b8e4289377899))
+* **tax:** connect annual exemption adjustment in tax service ([96d9c79](https://github.com/tks18/personal-finance-etl/commit/96d9c79b90be278b8338232709480cbd260fa55c))
+* **tax:** drop misleading unrealised tax alias columns ([a4ab5b1](https://github.com/tks18/personal-finance-etl/commit/a4ab5b128179e810f9952e30154afc5d0171c444))
+* **tax:** propagate uncertainty across tax bridge and allowance ([7071bf8](https://github.com/tks18/personal-finance-etl/commit/7071bf8f41e1dfa4860171d90ec1d12d778ebc7f))
+* **tax:** unify equity ltcg eligibility and allowance state ([d76bb56](https://github.com/tks18/personal-finance-etl/commit/d76bb56991c19bda4ced498b7ffda40c8be01353))
+
+
+### Tests 🧪
+
+* **domain:** add production-path financial regression tests ([1a2aec8](https://github.com/tks18/personal-finance-etl/commit/1a2aec815cc60f5f3e05e762ea0efcc3421b116c))
+* **tax:** add production-path eligibility and bridge tests ([a5e3644](https://github.com/tks18/personal-finance-etl/commit/a5e3644a76427f230a507f53bdf12ffa4c64a1f4))
+* **tax:** cover reconciliation and allowance uncertainty cases ([497ea05](https://github.com/tks18/personal-finance-etl/commit/497ea05b284388bb248bb6f44480e6abfb935fe1))
+
 ### [13.0.2](https://github.com/tks18/personal-finance-etl/compare/13.0.1...13.0.2) (2026-12-21)
 
 

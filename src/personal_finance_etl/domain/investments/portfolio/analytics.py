@@ -22,6 +22,7 @@ from personal_finance_etl.config.financial_rules import FinancialRules
 from personal_finance_etl.domain.common.dates import to_date_obj
 from personal_finance_etl.domain.investments.contracts import CashflowDict, TerminalValueDict
 from personal_finance_etl.domain.market.macro import FYMacroParametersTable
+from personal_finance_etl.domain.tax.classification import ELIGIBLE_EQUITY_SUBTYPES
 
 
 def _build_terminal_records(
@@ -142,8 +143,10 @@ def _compute_drawdown_series(df_pt: pl.DataFrame, df_cf: pl.DataFrame) -> pl.Dat
             pl.when(pl.col("peak_cum") > 0)
             .then((pl.col("cum_return") - pl.col("peak_cum")) / pl.col("peak_cum"))
             .otherwise(0.0)
-            .alias("Portfolio_Max_Drawdown")
+            .alias("_current_drawdown")
         )
+        .with_columns(pl.col("_current_drawdown").cum_min().alias("Portfolio_Max_Drawdown"))
+        .drop("_current_drawdown")
     )
 
 
@@ -214,22 +217,16 @@ class HarvestRecommendationCalculator:
         """
         wait_days = rules.assumptions.tax.harvest_wait_days_threshold
 
-        # Derive foreign equity TAX_SUBTYPE exclusions from config if available;
-        # fall back to standard asset classes if unconfigured.
-        _foreign_subtypes: list[str] = [
-            "us_listed",
-            "us_stocks",
-            "foreign",
-            "us_equity",
-            "international",
-        ]
-
         lazy_df = lazy_df.with_columns(
             (
                 (pl.col("Holding_Type") == "LTCG")
                 & (pl.col("TAX_TYPE").str.to_lowercase() == "equity")
-                # Section 112A step-up applies only to listed Indian equity.
-                & ~pl.col("TAX_SUBTYPE").str.to_lowercase().is_in(_foreign_subtypes)
+                # Shared annual equity LTCG allowance uses the canonical eligible subtypes
+                # (domestic listed equity and qualifying domestic equity-oriented mutual funds).
+                # Step-up flags individual candidates under the remaining allowance, not a batch.
+                # When Equity_LTCG_Exemption is NULL (uncertain allowance state), Stepup_Eligible
+                # propagates NULL rather than falsely claiming tax-free eligibility.
+                & pl.col("TAX_SUBTYPE").str.to_lowercase().is_in(sorted(ELIGIBLE_EQUITY_SUBTYPES))
                 & (pl.col("Unrealized_LTCG") > 0)
                 & (pl.col("Unrealized_LTCG") <= pl.col("Equity_LTCG_Exemption"))
             ).alias("Stepup_Eligible"),

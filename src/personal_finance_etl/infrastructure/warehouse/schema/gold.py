@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS gold.tax_financial_year_summary (
     Total_Ledger_Income DOUBLE,
     Total_Investment_Gain_Loss DOUBLE,
     Total_Tax_Credits DOUBLE,
+    Gross_Estimated_Investment_Tax DOUBLE,
+    Annual_Exemption_Adjustment DOUBLE,
     Total_Estimated_Investment_Tax DOUBLE,
     Investment_Tax_Estimate_Count BIGINT,
     Investment_Tax_Estimate_Missing_Count BIGINT,
@@ -32,10 +34,6 @@ CREATE TABLE IF NOT EXISTS gold.tax_financial_year_summary (
     Total_Event_Count BIGINT,
     Ready_Count BIGINT,
     Check_Required_Count BIGINT,
-    -- Indicative Tax Exposure Summary
-    Indicative_Unrealized_Tax_Liability DOUBLE,
-    Indicative_Harvestable_Tax_Savings DOUBLE,
-    Indicative_Net_Tax_Exposure DOUBLE,
     Total_Indicative_Tax_Liability DOUBLE,
     Indicative_Net_Tax_Payable DOUBLE,
     Total_Tax_Estimate_Complete BOOLEAN

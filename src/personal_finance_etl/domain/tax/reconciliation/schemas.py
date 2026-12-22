@@ -34,6 +34,8 @@ TAX_YEAR_SUMMARY_SCHEMA = pl.Schema(
         "Total_Ledger_Income": pl.Float64,
         "Total_Investment_Gain_Loss": pl.Float64,
         "Total_Tax_Credits": pl.Float64,
+        "Gross_Estimated_Investment_Tax": pl.Float64,
+        "Annual_Exemption_Adjustment": pl.Float64,
         "Total_Estimated_Investment_Tax": pl.Float64,
         "Investment_Tax_Estimate_Count": pl.Int64,
         "Investment_Tax_Estimate_Missing_Count": pl.Int64,
@@ -45,9 +47,6 @@ TAX_YEAR_SUMMARY_SCHEMA = pl.Schema(
         "Total_Event_Count": pl.Int64,
         "Ready_Count": pl.Int64,
         "Check_Required_Count": pl.Int64,
-        "Indicative_Unrealized_Tax_Liability": pl.Float64,
-        "Indicative_Harvestable_Tax_Savings": pl.Float64,
-        "Indicative_Net_Tax_Exposure": pl.Float64,
         "Total_Indicative_Tax_Liability": pl.Float64,
         "Indicative_Net_Tax_Payable": pl.Float64,
         "Total_Tax_Estimate_Complete": pl.Boolean,
@@ -220,6 +219,14 @@ def build_fy_completeness_columns() -> list[pl.Expr]:
         pl.when(pl.col("Investment_Tax_Estimate_Count") > 0)
         .then(pl.col("_Investment_Tax_Sum"))
         .otherwise(pl.lit(None, dtype=pl.Float64))
+        .alias("Gross_Estimated_Investment_Tax"),
+        pl.when(pl.col("Investment_Tax_Estimate_Count") > 0)
+        .then(pl.lit(0.0, dtype=pl.Float64))
+        .otherwise(pl.lit(None, dtype=pl.Float64))
+        .alias("Annual_Exemption_Adjustment"),
+        pl.when(pl.col("Investment_Tax_Estimate_Count") > 0)
+        .then(pl.col("_Investment_Tax_Sum"))
+        .otherwise(pl.lit(None, dtype=pl.Float64))
         .alias("Total_Estimated_Investment_Tax"),
         pl.when(pl.col("Ledger_Tax_Estimate_Count") > 0)
         .then(pl.col("_Ledger_Tax_Sum"))
@@ -247,15 +254,6 @@ def build_fy_completeness_columns() -> list[pl.Expr]:
         )
         .otherwise(pl.lit(None, dtype=pl.Boolean))
         .alias("Ledger_Tax_Estimate_Complete"),
-        pl.when(pl.col("Investment_Tax_Estimate_Count") > 0)
-        .then(pl.col("_Investment_Tax_Sum"))
-        .otherwise(0.0)
-        .alias("Indicative_Unrealized_Tax_Liability"),
-        pl.lit(0.0).alias("Indicative_Harvestable_Tax_Savings"),
-        pl.when(pl.col("Investment_Tax_Estimate_Count") > 0)
-        .then(pl.col("_Investment_Tax_Sum"))
-        .otherwise(0.0)
-        .alias("Indicative_Net_Tax_Exposure"),
         *_build_consolidated_tax_columns(
             inv_sum_col="_Investment_Tax_Sum",
             inv_cnt_col="Investment_Tax_Estimate_Count",

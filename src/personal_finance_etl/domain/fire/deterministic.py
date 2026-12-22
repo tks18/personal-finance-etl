@@ -27,7 +27,15 @@ __all__ = ["WealthRiskAnalyticsBuilder"]
 
 
 class WealthRiskAnalyticsBuilder:
-    """Constructs the Wealth Risk & FIRE Forecasting analytical models."""
+    """Constructs the Wealth Risk & FIRE Forecasting analytical models.
+
+    Model boundaries:
+    - Starting wealth uses market net worth minus a simplified equity LTCG haircut
+      (distinct from portfolio-wide liquidation tax allocation).
+    - ``Probability_Of_Success_Pct`` is retirement survival *conditional* on reaching
+      FI within the accumulation horizon; it is NULL when zero paths reach FI.
+    - ``Months_To_FI_*`` percentiles are conditional on paths that reach FI.
+    """
 
     def __init__(
         self,

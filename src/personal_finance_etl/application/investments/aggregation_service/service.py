@@ -26,7 +26,10 @@ from personal_finance_etl.application.investments.aggregation_service.events imp
     build_reconciliation_events,
 )
 from personal_finance_etl.application.investments.context import RunContext
-from personal_finance_etl.domain.investments.contracts import PipelineExecutionResult
+from personal_finance_etl.domain.investments.contracts import (
+    PipelineExecutionResult,
+    TerminalValueDict,
+)
 from personal_finance_etl.domain.investments.performance.attribution import (
     RealizedGainsCalculator,
 )
@@ -41,6 +44,10 @@ from personal_finance_etl.domain.investments.portfolio.aggregation import (
 from personal_finance_etl.domain.investments.portfolio.analytics import (
     AdvancedAnalyticsCalculator,
     HarvestRecommendationCalculator,
+)
+from personal_finance_etl.domain.investments.portfolio.liquidation_tax import (
+    allocate_portfolio_liquidation_tax,
+    rebuild_after_tax_terminals,
 )
 
 __all__ = ["PostProcessor"]
@@ -550,6 +557,93 @@ class PostProcessor:
             )
         )
 
+    @staticmethod
+    def _merge_after_tax_terminals(
+        base_terminals: (
+            dict[str, dict[date, TerminalValueDict]] | dict[str, dict[date, dict[str, float]]]
+        ),
+        updated_after_tax: dict[str, dict[date, float | None]],
+    ) -> dict[str, dict[date, dict[str, float | None]]]:
+        """Return terminal maps with worker after_tax_val replaced by portfolio-allocated values."""
+        merged: dict[str, dict[date, dict[str, float | None]]] = {}
+        all_keys = set(base_terminals.keys()) | set(updated_after_tax.keys())
+        for key in all_keys:
+            orig_by_date = base_terminals.get(key, {})
+            new_by_date = updated_after_tax.get(key, {})
+            merged_dates: dict[date, dict[str, float | None]] = {}
+            for d, entry in orig_by_date.items():
+                copied: dict[str, float | None] = {
+                    k: float(v) if isinstance(v, (int, float)) else None for k, v in entry.items()
+                }
+                copied["after_tax_val"] = new_by_date[d] if d in new_by_date else 0.0
+                merged_dates[d] = copied
+            for d, at_val in new_by_date.items():
+                if d not in merged_dates:
+                    merged_dates[d] = {
+                        "val": 0.0,
+                        "shadow_val": 0.0,
+                        "val_local": 0.0,
+                        "shadow_val_local": 0.0,
+                        "after_tax_val": at_val,
+                    }
+            merged[key] = merged_dates
+        return merged
+
+    def _rebuild_pipeline_terminals(
+        self,
+        df_lots_with_meta: pl.DataFrame,
+        pipeline_res: PipelineExecutionResult,
+    ) -> tuple[
+        dict[date, dict[str, float | None]],
+        dict[str, dict[str, dict[date, dict[str, float | None]]]],
+    ]:
+        """Rebuild portfolio and group after_tax_val terminals from allocated lot values."""
+        port_at = rebuild_after_tax_terminals(df_lots_with_meta, None).get("__portfolio__", {})
+        updated_global_pt: dict[date, dict[str, float | None]] = {}
+        for d, entry in pipeline_res.global_pt.items():
+            copied: dict[str, float | None] = {k: float(v) for k, v in entry.items()}
+            copied["after_tax_val"] = port_at[d] if d in port_at else 0.0
+            updated_global_pt[d] = copied
+        for d, at_val in port_at.items():
+            if d not in updated_global_pt:
+                updated_global_pt[d] = {
+                    "val": 0.0,
+                    "shadow_val": 0.0,
+                    "val_local": 0.0,
+                    "shadow_val_local": 0.0,
+                    "after_tax_val": at_val,
+                }
+
+        dim_specs: tuple[
+            tuple[
+                str,
+                dict[str, dict[date, TerminalValueDict]] | dict[str, dict[date, dict[str, float]]],
+                str,
+                str | None,
+            ],
+            ...,
+        ] = (
+            ("isin", pipeline_res.isin_pt, "ISIN", None),
+            ("class", pipeline_res.class_pt, "INSTRUMENT_CLASS", None),
+            ("subtype", pipeline_res.subtype_pt, "INSTRUMENT_CLASS", "INSTRUMENT_SUBTYPE"),
+            ("inst_type", pipeline_res.instrument_type_pt, "INSTRUMENT_TYPE", None),
+            ("sector", pipeline_res.sector_pt, "SECTOR", None),
+            ("industry", pipeline_res.industry_pt, "INDUSTRY", None),
+            ("geo", pipeline_res.geo_pt, "GEO", None),
+            ("country", pipeline_res.country_pt, "COUNTRY", None),
+            ("currency", pipeline_res.currency_pt, "CURRENCY_ID", None),
+        )
+        updated_groups = {
+            name: self._merge_after_tax_terminals(
+                base_map,
+                rebuild_after_tax_terminals(
+                    df_lots_with_meta, col, secondary_group_col=secondary_col
+                ),
+            )
+            for name, base_map, col, secondary_col in dim_specs
+        }
+        return updated_global_pt, updated_groups
+
     def run(
         self,
         lazy_df: pl.LazyFrame,
@@ -558,31 +652,115 @@ class PostProcessor:
     ) -> dict[str, pl.LazyFrame]:
         """Calculate portfolio metrics and lazily attach them to the lot-level DataFrame.
 
-        Parameters
-        ----------
-        lazy_df : pl.LazyFrame
-            LazyFrame scanning intermediate lot partitions.
-        unique_dates : list[date]
-            Sorted list of all unique valuation dates across the run.
-        pipeline_res : PipelineExecutionResult
-            Aggregated terminal values, cash flows, and realized events from worker pool.
-
-        Returns
-        -------
-        dict[str, pl.LazyFrame]
-            Dictionary containing 13 lazy analytical tables.
+        Applies taxpayer-wide shared annual LTCG exemption allocation after FY realised
+        gain enrichment and before rebuilding portfolio, ISIN, and group after-tax
+        terminals and liquidation-adjusted XIRR metrics.
         """
-        df_port = self._compute_portfolio_level(unique_dates, pipeline_res)
-
         lazy_df = self.weights_calc.calculate(lazy_df)
         lazy_df = self.gains_calc.calculate(lazy_df, unique_dates, pipeline_res.global_re)
-        lazy_df = self.harvest_calc.calculate(lazy_df, rules=self.ctx.rules)
-
-        groups = self._compute_group_analytics(unique_dates, pipeline_res)
 
         master_cols = self._build_master_metadata()
-        # Compose master metadata join into lazy pipeline without eager round-trip materialization
-        lazy_df_agg = lazy_df.join(master_cols, on="ISIN", how="left")
+        df_lots_with_meta = lazy_df.join(master_cols, on="ISIN", how="left").collect()
+        df_lots_with_meta = allocate_portfolio_liquidation_tax(
+            df_lots_with_meta, self.ctx.fy_table, pipeline_res.global_re
+        )
+
+        # Rebuild after_tax_val terminals from canonical allocated lot values before XIRR.
+        global_pt_updated, group_pt_updated = self._rebuild_pipeline_terminals(
+            df_lots_with_meta, pipeline_res
+        )
+
+        df_port = self.xirr_calc.calculate(
+            unique_dates,
+            pipeline_res.global_cf,
+            global_pt_updated,  # type: ignore[arg-type]
+        )
+        df_port = self.analytics_calc.calculate(
+            df_port,
+            unique_dates,
+            global_pt_updated,  # type: ignore[arg-type]
+            pipeline_res.global_cf,
+        )
+
+        groups = {
+            "isin": self.group_calc.run(
+                unique_dates,
+                pipeline_res.isin_cf,
+                group_pt_updated["isin"],  # type: ignore[arg-type]
+                "ISIN",
+            ),
+            "class": self.group_calc.run(
+                unique_dates,
+                pipeline_res.class_cf,
+                group_pt_updated["class"],  # type: ignore[arg-type]
+                "INSTRUMENT_CLASS",
+            ),
+            "subtype": self.group_calc.run(
+                unique_dates,
+                pipeline_res.subtype_cf,
+                group_pt_updated["subtype"],  # type: ignore[arg-type]
+                "INSTRUMENT_CLASS",
+                "INSTRUMENT_SUBTYPE",
+            ),
+            "inst_type": self.group_calc.run(
+                unique_dates,
+                pipeline_res.instrument_type_cf,
+                group_pt_updated["inst_type"],  # type: ignore[arg-type]
+                "INSTRUMENT_TYPE",
+            ),
+            "sector": self.group_calc.run(
+                unique_dates,
+                pipeline_res.sector_cf,
+                group_pt_updated["sector"],  # type: ignore[arg-type]
+                "SECTOR",
+            ),
+            "industry": self.group_calc.run(
+                unique_dates,
+                pipeline_res.industry_cf,
+                group_pt_updated["industry"],  # type: ignore[arg-type]
+                "INDUSTRY",
+            ),
+            "geo": self.group_calc.run(
+                unique_dates,
+                pipeline_res.geo_cf,
+                group_pt_updated["geo"],  # type: ignore[arg-type]
+                "GEO",
+            ),
+            "country": self.group_calc.run(
+                unique_dates,
+                pipeline_res.country_cf,
+                group_pt_updated["country"],  # type: ignore[arg-type]
+                "COUNTRY",
+            ),
+            "currency": self.group_calc.run(
+                unique_dates,
+                pipeline_res.currency_cf,
+                group_pt_updated["currency"],  # type: ignore[arg-type]
+                "CURRENCY_ID",
+            ),
+        }
+
+        # Propagate corrected ISIN liquidation-adjusted XIRR back to lot snapshots.
+        master_added_cols = [
+            "INSTRUMENT_NAME",
+            "INSTRUMENT_CLASS",
+            "INSTRUMENT_SUBTYPE",
+            "INSTRUMENT_TYPE",
+            "SECTOR",
+            "INDUSTRY",
+            "GEO",
+            "COUNTRY",
+        ]
+        isin_at_xirr = groups["isin"]
+        if not isin_at_xirr.is_empty() and "After_Tax_XIRR" in isin_at_xirr.columns:
+            df_lots_with_meta = df_lots_with_meta.drop("After_Tax_XIRR", strict=False).join(
+                isin_at_xirr.select(["Closing_Date", "ISIN", "After_Tax_XIRR"]),
+                on=["Closing_Date", "ISIN"],
+                how="left",
+            )
+
+        lazy_df_agg = self.harvest_calc.calculate(df_lots_with_meta.lazy(), rules=self.ctx.rules)
+        lazy_df_out = lazy_df_agg.drop(master_added_cols, strict=False)
 
         f_tf_isin = self._build_isin_table(lazy_df_agg, groups["isin"])
         dim_tables = self._build_dimensional_tables(lazy_df_agg, groups)
@@ -592,7 +770,7 @@ class PostProcessor:
         df_recon = build_reconciliation_events(pipeline_res, self.ctx.run_id)
 
         return {
-            "df_f_investment_analytics_lot": lazy_df,
+            "df_f_investment_analytics_lot": lazy_df_out,
             "df_f_investment_realized_events": df_re,
             "df_f_investment_reconciliation_events": df_recon,
             "df_f_investment_analytics_isin": f_tf_isin,

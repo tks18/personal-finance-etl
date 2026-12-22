@@ -333,6 +333,20 @@ instead of staring at two numbers from different months and questioning reality.
 
 ---
 
+## Financial Domain Methodology & Limitations
+
+Core computes indicative analytical metrics under explicit, documented boundaries (not statutory tax filing advice):
+
+- **Shared annual equity LTCG allowance:** Modelled at the single taxpayer/portfolio level per Indian financial year (April 1 boundary) using `Equity_LTCG_Exemption` and one canonical eligibility resolver (`classify_equity_ltcg_allowance_eligibility`). Applies strictly to qualifying domestic listed equity and domestic equity-oriented mutual funds (`TAX_TYPE == "equity"`, `TAX_SUBTYPE` in `{"listed", "direct", "direct_equity", "mf", "mutual_fund", "equity_mf"}`, `Holding_Type == "LTCG"`). Foreign/US equity, unlisted equity, debt, gold, SGB, REIT/InvIT, and short-term holdings do not receive this allowance. Unknown classifications remain `NULL` rather than defaulting to `0`. For open lots, incremental tax is allocated proportionally across positive eligible gains with deterministic 4-decimal residual rounding.
+- **Gross event tax vs modelled annual realised tax:** Silver `df_f_tax_events.Estimated_Tax` preserves unmodified gross event-level estimates as audit evidence. In `gold.tax_financial_year_summary`, `Gross_Estimated_Investment_Tax` records the sum of gross event estimates, `Annual_Exemption_Adjustment` records the signed FY annual allowance/loss-offset adjustment, and `Total_Estimated_Investment_Tax = Gross_Estimated_Investment_Tax + Annual_Exemption_Adjustment` flows into `Total_Indicative_Tax_Liability` and `Indicative_Net_Tax_Payable`.
+- **Realised FY liability vs dated liquidation exposure:** `gold.tax_financial_year_summary` reports annual realised FY flows and tax credits. Dated portfolio liquidation tax lives exclusively at `gold.investment_by_portfolio.Total_Tax_If_Sold` (closing-date grain). Legacy unrealised/harvest-savings alias columns on the FY summary have been removed. Analytics Studio consumers should read `Gross_Estimated_Investment_Tax` and `Annual_Exemption_Adjustment` from `gold.tax_financial_year_summary`, and dated liquidation tax from `gold.investment_by_portfolio.Total_Tax_If_Sold`.
+- **Harvesting signals:** `Stepup_Eligible` marks individual domestic listed equity LTCG candidates under the remaining annual allowance (not a simultaneous tax-free sale batch). `Can_Harvest_Loss` marks loss candidates, not a rupee tax credit.
+- **Maximum drawdown:** Portfolio and group `Max_Drawdown` is the cumulative running minimum of the signed current drawdown on the cash-flow-adjusted index (non-positive and monotonically non-increasing across continuous valid history). Instrument-level drawdown uses asset closing prices.
+- **Liquidation-adjusted XIRR:** `After_Tax_XIRR` computes XIRR from recorded investment cash flows (gross historical disposals) plus the estimated tax-adjusted terminal value at the closing date. It is not the XIRR of fully post-tax historical cash flows. When `after_tax_val` is unavailable, `After_Tax_XIRR` is `NULL`.
+- **FIRE conditional probability & assumptions:** Starting wealth uses market net worth minus a simplified equity LTCG haircut (distinct from portfolio liquidation tax allocation). `Probability_Of_Success_Pct` is retirement survival *conditional* on reaching FI within the accumulation horizon and returns `NULL` when zero paths reach FI. `Months_To_FI_*` percentiles are conditional on hitting FI, and withdrawal statistics reflect surviving trajectories only.
+
+---
+
 # Bronze → Silver → Gold
 
 PFETL uses an explicit analytical warehouse model.

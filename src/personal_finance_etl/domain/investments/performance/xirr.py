@@ -248,7 +248,13 @@ class PortfolioXIRRCalculator:
         global_cashflows: list[CashflowDict],
         portfolio_terminals: dict[date, TerminalValueDict] | dict[date, dict[str, float]],
     ) -> pl.DataFrame:
-        """Calculate running portfolio, benchmark, after-tax, and local currency XIRR time-series.
+        """Calculate running portfolio, benchmark, liquidation-adjusted, and local currency XIRR.
+
+        Note: ``Portfolio_After_Tax_XIRR`` is a liquidation-adjusted XIRR computed from
+        recorded investment cash flows (gross historical disposals) plus the estimated
+        tax-adjusted terminal value at the closing date. It is not the XIRR of fully
+        post-tax historical cash flows. When ``after_tax_val`` is explicitly None (e.g.
+        incomplete tax inputs), ``Portfolio_After_Tax_XIRR`` is returned as None.
 
         Parameters
         ----------

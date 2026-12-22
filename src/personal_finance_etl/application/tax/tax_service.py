@@ -17,6 +17,10 @@ from __future__ import annotations
 import polars as pl
 
 from personal_finance_etl.config.financial_rules import FinancialRules
+from personal_finance_etl.domain.investments.portfolio.liquidation_tax import (
+    compute_fy_eligible_realized_tax,
+)
+from personal_finance_etl.domain.market.macro import FYMacroParametersTable
 from personal_finance_etl.domain.tax.events import BaseEventsBuilder
 from personal_finance_etl.domain.tax.reconciliation import TaxGoldFormatter
 
@@ -67,11 +71,23 @@ class TaxService:
         investment_exclusion_uids = sorted(
             set(exclusions.stcg_sub_cat_ids) | set(exclusions.ltcg_sub_cat_ids)
         )
+        annual_tax_adjustments: dict[str, tuple[float, float | None]] | None = None
+        if (
+            self.df_macro_parameters is not None
+            and not self.df_macro_parameters.is_empty()
+            and not self.df_realized_events.is_empty()
+        ):
+            fy_table = FYMacroParametersTable(self.df_macro_parameters, rules=self.rules)
+            annual_tax_adjustments = compute_fy_eligible_realized_tax(
+                self.df_realized_events.to_dicts(), fy_table
+            )
+
         formatter = TaxGoldFormatter(
             lf_events=lf_tax_events,
             df_income=self.df_income,
             df_subcategory=self.df_subcategory,
             investment_exclusion_uids=investment_exclusion_uids,
+            annual_tax_adjustments=annual_tax_adjustments,
         )
         lazy_frames = [
             lf_tax_events,
