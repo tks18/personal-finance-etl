@@ -559,7 +559,9 @@ def _run_mc_simulations_numba(
             if len(v_swr) > 0:
                 out_avg_swr_p50[i] = np.percentile(v_swr, 50.0)
         else:
-            prob_success[i] = 0.0
+            # No simulation path reached FI within the accumulation horizon;
+            # conditional survival probability has denominator zero and is unavailable.
+            prob_success[i] = np.nan
 
     return (
         out_p90,
