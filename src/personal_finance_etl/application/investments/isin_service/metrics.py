@@ -34,6 +34,9 @@ from personal_finance_etl.domain.investments.contracts import (
 )
 from personal_finance_etl.domain.investments.performance.returns import calculate_cagr
 from personal_finance_etl.domain.investments.performance.xirr import calculate_xirr
+from personal_finance_etl.domain.investments.portfolio.liquidation_tax import (
+    is_eligible_equity_ltcg,
+)
 from personal_finance_etl.domain.market.fx import FXRateProvider
 from personal_finance_etl.domain.market.macro import FYMacroParametersTable
 
@@ -169,7 +172,14 @@ def compute_after_tax_terminal_val(
         pnl = (m_price - lot.price) * lot.qty
         unreal_ltcg = max(0.0, pnl) if holding_type == "LTCG" else 0.0
         unreal_stcg = max(0.0, pnl) if holding_type == "STCG" else 0.0
-        taxable_ltcg = max(0.0, unreal_ltcg - remaining_ltcg_exemption)
+        # Only domestic listed equity LTCG qualifies for the annual allowance;
+        # authoritative taxpayer-wide shared allocation runs in PostProcessor.run().
+        eligible_exemption = (
+            remaining_ltcg_exemption
+            if is_eligible_equity_ltcg(state.tax_type, state.tax_subtype, holding_type)
+            else 0.0
+        )
+        taxable_ltcg = max(0.0, unreal_ltcg - eligible_exemption)
         ltcg_tax = taxable_ltcg * ltcg_rate
         stcg_tax = unreal_stcg * stcg_rate
         after_tax_val += (lot.qty * m_price) - (ltcg_tax + stcg_tax)
