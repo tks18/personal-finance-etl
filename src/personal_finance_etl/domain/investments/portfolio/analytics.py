@@ -224,6 +224,8 @@ class HarvestRecommendationCalculator:
                 # Shared annual equity LTCG allowance uses the canonical eligible subtypes
                 # (domestic listed equity and qualifying domestic equity-oriented mutual funds).
                 # Step-up flags individual candidates under the remaining allowance, not a batch.
+                # When Equity_LTCG_Exemption is NULL (uncertain allowance state), Stepup_Eligible
+                # propagates NULL rather than falsely claiming tax-free eligibility.
                 & pl.col("TAX_SUBTYPE").str.to_lowercase().is_in(sorted(ELIGIBLE_EQUITY_SUBTYPES))
                 & (pl.col("Unrealized_LTCG") > 0)
                 & (pl.col("Unrealized_LTCG") <= pl.col("Equity_LTCG_Exemption"))

@@ -2,11 +2,11 @@
 
 Owns
 ----
-- Explicit domestic listed equity LTCG eligibility predicate.
-- Chronological FY cumulative eligible realised net gain/loss state (no future leakage).
+- Explicit domestic listed equity and qualifying equity-oriented MF LTCG eligibility.
+- Canonical taxpayer-wide AnnualAllowanceState per FY and evaluation date.
 - Deterministic proportional allocation of shared annual LTCG exemption across open lots.
 - Date-keyed after-tax terminal rebuilding for portfolio, ISIN, and dimensional analytics.
-- FY-level modelled realised eligible equity LTCG tax summary.
+- FY-level modelled realised eligible equity LTCG tax summary aligned with Silver recognition.
 
 Does not own
 -------------
@@ -51,7 +51,7 @@ class AnnualAllowanceState:
     annual_exemption: float
     eligible_realized_gains: float
     eligible_realized_losses: float
-    remaining_exemption: float
+    remaining_exemption: float | None
     estimate_complete: bool
 
 
@@ -67,50 +67,14 @@ def is_eligible_equity_ltcg(
     )
 
 
-def build_annual_allowance_state(
-    as_of_date: date,
-    fy_table: FYMacroParametersTable,
-    realized_events: Sequence[RealizedEventDict] | Sequence[Mapping[str, object]],
-) -> AnnualAllowanceState:
-    """Build the single canonical annual allowance state for one FY and evaluation date."""
-    fy_sy = get_fy_start_year(as_of_date)
-    fy_str = f"{fy_sy}-{str(fy_sy + 1)[-2:]}"
-    exemption = float(fy_table.get_equity_ltcg_exemption(date(fy_sy, 4, 1)))
+def _is_reconciliation_event(event: Mapping[str, object]) -> bool:
+    """Return True when a realised disposal originates from a reconciliation lot."""
+    return str(event.get("Lot_Source_Type") or "").strip().upper() == "RECONCILIATION"
 
-    gains = 0.0
-    losses = 0.0
-    complete = True
-    for event in realized_events:
-        disp_date = _as_date_obj(event.get("Disposal_Date"))
-        if disp_date is None or get_fy_start_year(disp_date) != fy_sy or disp_date > as_of_date:
-            continue
-        eligibility = classify_equity_ltcg_allowance_eligibility(
-            str(event.get("Tax_Type") or ""),
-            str(event.get("Tax_Subtype") or ""),
-            str(event.get("Holding_Type") or ""),
-        )
-        if eligibility == TaxAllowanceEligibility.UNKNOWN:
-            complete = False
-            continue
-        if eligibility != TaxAllowanceEligibility.ELIGIBLE:
-            continue
-        gl = _finite_float(event.get("Realized_Gain_Loss"), default=0.0)
-        if gl >= 0.0:
-            gains += gl
-        else:
-            losses += gl
 
-    net_realized = gains + losses
-    remaining = max(0.0, exemption - max(0.0, net_realized))
-    return AnnualAllowanceState(
-        financial_year=fy_str,
-        as_of_date=as_of_date,
-        annual_exemption=exemption,
-        eligible_realized_gains=round(gains, 4),
-        eligible_realized_losses=round(losses, 4),
-        remaining_exemption=round(remaining, 4),
-        estimate_complete=complete,
-    )
+def _is_check_required_event(event: Mapping[str, object]) -> bool:
+    """Return True when a realised disposal carries an explicit CHECK_REQUIRED status."""
+    return str(event.get("Tax_Status") or "").strip().upper() == "CHECK_REQUIRED"
 
 
 def _finite_rate(value: object) -> float | None:
@@ -141,6 +105,21 @@ def _finite_float(value: object, default: float = 0.0) -> float:
     return parsed if math.isfinite(parsed) else default
 
 
+def _optional_nonnegative_finite_float(value: object) -> float | None:
+    """Parse a numeric value into a finite non-negative float, or None if invalid/missing."""
+    if value is None or isinstance(value, bool):
+        return None
+    if not isinstance(value, (int, float, str)):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(parsed) or parsed < 0.0:
+        return None
+    return parsed
+
+
 def _as_date_obj(value: object) -> date | None:
     """Safely convert an arbitrary object to a date using to_date_obj."""
     if value is None or isinstance(value, (str, date)):
@@ -148,61 +127,79 @@ def _as_date_obj(value: object) -> date | None:
     return None
 
 
-def _build_eligible_realized_timeline(
+def build_annual_allowance_state(
+    as_of_date: date,
+    fy_table: FYMacroParametersTable,
     realized_events: Sequence[RealizedEventDict] | Sequence[Mapping[str, object]],
-) -> dict[int, list[tuple[date, float]]]:
-    """Group signed eligible domestic listed equity LTCG/LTCL events by FY start year."""
-    by_fy: dict[int, dict[date, float]] = defaultdict(lambda: defaultdict(float))
+) -> AnnualAllowanceState:
+    """Build the single canonical annual allowance state for one FY and evaluation date.
+
+    Only inspects realised events within the same Indian FY on or before ``as_of_date``.
+    Marks ``estimate_complete=False`` and ``remaining_exemption=None`` when any such event
+    has ``UNKNOWN`` eligibility or is an eligible reconciliation/CHECK_REQUIRED disposal.
+    """
+    fy_sy = get_fy_start_year(as_of_date)
+    fy_str = f"{fy_sy}-{str(fy_sy + 1)[-2:]}"
+    exemption = float(fy_table.get_equity_ltcg_exemption(date(fy_sy, 4, 1)))
+
+    gains = 0.0
+    losses = 0.0
+    complete = True
     for event in realized_events:
-        if not is_eligible_equity_ltcg(
+        disp_date = _as_date_obj(event.get("Disposal_Date"))
+        if disp_date is None or get_fy_start_year(disp_date) != fy_sy or disp_date > as_of_date:
+            continue
+        eligibility = classify_equity_ltcg_allowance_eligibility(
             str(event.get("Tax_Type") or ""),
             str(event.get("Tax_Subtype") or ""),
             str(event.get("Holding_Type") or ""),
-        ):
+        )
+        if eligibility == TaxAllowanceEligibility.UNKNOWN:
+            complete = False
             continue
-        disp_date = _as_date_obj(event.get("Disposal_Date"))
-        if disp_date is None:
+        if eligibility != TaxAllowanceEligibility.ELIGIBLE:
             continue
-        gain_loss = _finite_float(event.get("Realized_Gain_Loss"), default=0.0)
-        fy_sy = get_fy_start_year(disp_date)
-        by_fy[fy_sy][disp_date] += gain_loss
-
-    timeline: dict[int, list[tuple[date, float]]] = {}
-    for fy_sy, date_map in by_fy.items():
-        running = 0.0
-        entries: list[tuple[date, float]] = []
-        for d in sorted(date_map):
-            running += date_map[d]
-            entries.append((d, running))
-        timeline[fy_sy] = entries
-    return timeline
-
-
-def _cumulative_realized_as_of(
-    timeline: dict[int, list[tuple[date, float]]],
-    fy_sy: int,
-    as_of: date,
-) -> float:
-    """Return cumulative eligible realised net gain/loss in fy_sy on or before as_of."""
-    entries = timeline.get(fy_sy)
-    if not entries:
-        return 0.0
-    result = 0.0
-    for d, cum_val in entries:
-        if d <= as_of:
-            result = cum_val
+        if _is_reconciliation_event(event) or _is_check_required_event(event):
+            complete = False
+            continue
+        gl = _finite_float(event.get("Realized_Gain_Loss"), default=0.0)
+        if gl >= 0.0:
+            gains += gl
         else:
-            break
-    return result
+            losses += gl
+
+    remaining: float | None
+    if complete:
+        net_realized = gains + losses
+        remaining = round(max(0.0, exemption - max(0.0, net_realized)), 4)
+    else:
+        remaining = None
+
+    return AnnualAllowanceState(
+        financial_year=fy_str,
+        as_of_date=as_of_date,
+        annual_exemption=exemption,
+        eligible_realized_gains=round(gains, 4),
+        eligible_realized_losses=round(losses, 4),
+        remaining_exemption=remaining,
+        estimate_complete=complete,
+    )
 
 
 def compute_fy_eligible_realized_tax(
     realized_events: Sequence[RealizedEventDict] | Sequence[Mapping[str, object]],
     fy_table: FYMacroParametersTable,
 ) -> dict[str, tuple[float, float | None]]:
-    """Compute (gross_event_tax, modelled_annual_tax) per FY for eligible equity LTCG events."""
+    """Compute (gross_recognized_eligible_tax, modelled_annual_tax) per FY.
+
+    Uses the exact same recognition population as Silver tax events: uncertain
+    reconciliation disposals, CHECK_REQUIRED events, UNKNOWN eligibility, and
+    missing/invalid rates or estimated taxes are excluded from the recognised
+    calculation and mark that FY's modelled annual tax as ``None`` (incomplete)
+    rather than fabricating a negative or zero tax estimate.
+    """
     grouped: dict[int, list[Mapping[str, object]]] = defaultdict(list)
-    unknown_fys: set[int] = set()
+    incomplete_fys: set[int] = set()
     for event in realized_events:
         disp_date = _as_date_obj(event.get("Disposal_Date"))
         if disp_date is None:
@@ -214,18 +211,32 @@ def compute_fy_eligible_realized_tax(
             str(event.get("Holding_Type") or ""),
         )
         if eligibility == TaxAllowanceEligibility.UNKNOWN:
-            unknown_fys.add(fy_sy)
+            incomplete_fys.add(fy_sy)
             continue
         if eligibility != TaxAllowanceEligibility.ELIGIBLE:
             continue
+        if _is_reconciliation_event(event) or _is_check_required_event(event):
+            incomplete_fys.add(fy_sy)
+            continue
+
+        rate = _finite_rate(event.get("Applied_Rate"))
+        if rate is None:
+            incomplete_fys.add(fy_sy)
+            continue
+        if "Estimated_Tax" in event:
+            est_tax = _optional_nonnegative_finite_float(event.get("Estimated_Tax"))
+            if est_tax is None:
+                incomplete_fys.add(fy_sy)
+                continue
+
         grouped[fy_sy].append(event)
 
     out: dict[str, tuple[float, float | None]] = {}
-    for fy_sy in sorted(set(grouped.keys()) | unknown_fys):
+    for fy_sy in sorted(set(grouped.keys()) | incomplete_fys):
         fy_str = f"{fy_sy}-{str(fy_sy + 1)[-2:]}"
         events = grouped.get(fy_sy, [])
         gross_tax = sum(_finite_float(e.get("Estimated_Tax"), 0.0) for e in events)
-        if fy_sy in unknown_fys:
+        if fy_sy in incomplete_fys:
             out[fy_str] = (round(gross_tax, 4), None)
             continue
         net_gain = sum(_finite_float(e.get("Realized_Gain_Loss"), 0.0) for e in events)
@@ -244,16 +255,18 @@ def _allocate_date_group(
     rows: list[dict[str, object]],
     closing_date: date,
     fy_table: FYMacroParametersTable,
-    timeline: dict[int, list[tuple[date, float]]],
+    realized_events: Sequence[RealizedEventDict] | Sequence[Mapping[str, object]],
 ) -> tuple[list[float | None], list[float | None], list[float | None], list[float | None]]:
     """Allocate LTCG/STCG tax-if-sold and after-tax values for a single closing date."""
     n = len(rows)
     ltcg_taxes: list[float | None] = [0.0] * n
     stcg_taxes: list[float | None] = [0.0] * n
 
-    fy_sy = get_fy_start_year(closing_date)
-    exemption = float(fy_table.get_equity_ltcg_exemption(date(fy_sy, 4, 1)))
-    realized_net = _cumulative_realized_as_of(timeline, fy_sy, closing_date)
+    allowance_state = build_annual_allowance_state(closing_date, fy_table, realized_events)
+    exemption = allowance_state.annual_exemption
+    realized_net = (
+        allowance_state.eligible_realized_gains + allowance_state.eligible_realized_losses
+    )
 
     eligible_pos_indices: list[int] = []
     eligible_rates: set[float | None] = set()
@@ -296,7 +309,7 @@ def _allocate_date_group(
 
     if eligible_pos_indices:
         valid_rates = {r for r in eligible_rates if r is not None}
-        if None in eligible_rates or len(valid_rates) != 1:
+        if not allowance_state.estimate_complete or None in eligible_rates or len(valid_rates) != 1:
             for idx in eligible_pos_indices:
                 ltcg_taxes[idx] = None
         else:
@@ -346,6 +359,8 @@ def allocate_portfolio_liquidation_tax(
     """Recompute lot-level liquidation taxes using one shared annual eligible equity allowance.
 
     Preserves all pre-tax quantities, prices, cost basis, close values, and P/L untouched.
+    Propagates uncertainty (``None``) to allowance-dependent eligible open lots whenever
+    ``AnnualAllowanceState.estimate_complete`` is False for that closing date.
     """
     if df_lots.is_empty():
         return df_lots
@@ -367,7 +382,6 @@ def allocate_portfolio_liquidation_tax(
         return df_lots
 
     df_sorted = df_lots.sort(["Closing_Date", "ISIN", "Lot_ID"])
-    timeline = _build_eligible_realized_timeline(realized_events)
 
     all_ltcg_tax: list[float | None] = []
     all_stcg_tax: list[float | None] = []
@@ -380,7 +394,7 @@ def allocate_portfolio_liquidation_tax(
     def _flush() -> None:
         if current_date is None or not bucket:
             return
-        lt, st, atp, atc = _allocate_date_group(bucket, current_date, fy_table, timeline)
+        lt, st, atp, atc = _allocate_date_group(bucket, current_date, fy_table, realized_events)
         all_ltcg_tax.extend(lt)
         all_stcg_tax.extend(st)
         all_at_pl.extend(atp)

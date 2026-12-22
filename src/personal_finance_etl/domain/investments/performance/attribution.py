@@ -49,19 +49,28 @@ def _tag_disposal_events(df_events: pl.DataFrame) -> pl.DataFrame:
     pl.DataFrame
         Dataframe tagged with financial year and LTCG/STCG/canonical eligibility flags.
     """
-    eligibility_flags = [
-        classify_equity_ltcg_allowance_eligibility(
+    eligibility_flags: list[bool] = []
+    uncertain_flags: list[int] = []
+    for r in df_events.to_dicts():
+        eligibility = classify_equity_ltcg_allowance_eligibility(
             str(r.get("Tax_Type") or ""),
             str(r.get("Tax_Subtype") or ""),
             str(r.get("Holding_Type") or ""),
         )
-        == TaxAllowanceEligibility.ELIGIBLE
-        for r in df_events.to_dicts()
-    ]
+        is_recon = str(r.get("Lot_Source_Type") or "").strip().upper() == "RECONCILIATION"
+        is_check_req = str(r.get("Tax_Status") or "").strip().upper() == "CHECK_REQUIRED"
+        is_uncertain = eligibility == TaxAllowanceEligibility.UNKNOWN or (
+            eligibility == TaxAllowanceEligibility.ELIGIBLE and (is_recon or is_check_req)
+        )
+        eligibility_flags.append(
+            eligibility == TaxAllowanceEligibility.ELIGIBLE and not is_uncertain
+        )
+        uncertain_flags.append(1 if is_uncertain else 0)
     return (
         df_events.with_columns(
             pl.col("Disposal_Date").cast(pl.Date),
             pl.Series("_is_eq_allowance_eligible", eligibility_flags, dtype=pl.Boolean),
+            pl.Series("_is_uncertain_allowance", uncertain_flags, dtype=pl.Int64),
         )
         .with_columns(
             pl.when(pl.col("Disposal_Date").dt.month() >= 4)
@@ -125,6 +134,7 @@ def _aggregate_daily_cumulative(df_tagged: pl.DataFrame) -> pl.DataFrame:
                 pl.col("is_ltcl").sum().alias("daily_ltcl"),
                 pl.col("is_eq_ltcl").sum().alias("daily_eq_ltcl"),
                 pl.col("is_stcl").sum().alias("daily_stcl"),
+                pl.col("_is_uncertain_allowance").sum().alias("daily_uncertain_allowance"),
             ]
         )
         .sort(["event_fy_sy", "Disposal_Date"])
@@ -157,6 +167,10 @@ def _aggregate_daily_cumulative(df_tagged: pl.DataFrame) -> pl.DataFrame:
             .cum_sum()
             .over("event_fy_sy", order_by="Disposal_Date")
             .alias("cum_stcl"),
+            pl.col("daily_uncertain_allowance")
+            .cum_sum()
+            .over("event_fy_sy", order_by="Disposal_Date")
+            .alias("cum_uncertain_allowance"),
         ]
     )
 
@@ -264,12 +278,15 @@ class RealizedGainsCalculator:
                 (pl.col("cum_ltcg") + pl.col("cum_stcg") + pl.col("cum_ltcl") + pl.col("cum_stcl"))
                 .round(4)
                 .alias("FY_Realized_Net_PnL"),
-                pl.max_horizontal(
-                    0.0,
-                    pl.col("exemption_limit")
-                    - pl.max_horizontal(0.0, pl.col("cum_eq_ltcg") + pl.col("cum_eq_ltcl")),
+                pl.when(pl.col("cum_uncertain_allowance").fill_null(0) > 0)
+                .then(pl.lit(None, dtype=pl.Float64))
+                .otherwise(
+                    pl.max_horizontal(
+                        0.0,
+                        pl.col("exemption_limit")
+                        - pl.max_horizontal(0.0, pl.col("cum_eq_ltcg") + pl.col("cum_eq_ltcl")),
+                    ).round(4)
                 )
-                .round(4)
                 .alias("Equity_LTCG_Exemption"),
             )
             .select(
