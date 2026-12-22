@@ -34,6 +34,8 @@ TAX_YEAR_SUMMARY_SCHEMA = pl.Schema(
         "Total_Ledger_Income": pl.Float64,
         "Total_Investment_Gain_Loss": pl.Float64,
         "Total_Tax_Credits": pl.Float64,
+        "Gross_Estimated_Investment_Tax": pl.Float64,
+        "Annual_Exemption_Adjustment": pl.Float64,
         "Total_Estimated_Investment_Tax": pl.Float64,
         "Investment_Tax_Estimate_Count": pl.Int64,
         "Investment_Tax_Estimate_Missing_Count": pl.Int64,
@@ -214,6 +216,14 @@ def _build_consolidated_tax_columns(
 def build_fy_completeness_columns() -> list[pl.Expr]:
     """Derive explicit completeness and total estimated tax flags by FY."""
     return [
+        pl.when(pl.col("Investment_Tax_Estimate_Count") > 0)
+        .then(pl.col("_Investment_Tax_Sum"))
+        .otherwise(pl.lit(None, dtype=pl.Float64))
+        .alias("Gross_Estimated_Investment_Tax"),
+        pl.when(pl.col("Investment_Tax_Estimate_Count") > 0)
+        .then(pl.lit(0.0, dtype=pl.Float64))
+        .otherwise(pl.lit(None, dtype=pl.Float64))
+        .alias("Annual_Exemption_Adjustment"),
         pl.when(pl.col("Investment_Tax_Estimate_Count") > 0)
         .then(pl.col("_Investment_Tax_Sum"))
         .otherwise(pl.lit(None, dtype=pl.Float64))

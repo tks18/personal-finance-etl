@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS gold.tax_financial_year_summary (
     Total_Ledger_Income DOUBLE,
     Total_Investment_Gain_Loss DOUBLE,
     Total_Tax_Credits DOUBLE,
+    Gross_Estimated_Investment_Tax DOUBLE,
+    Annual_Exemption_Adjustment DOUBLE,
     Total_Estimated_Investment_Tax DOUBLE,
     Investment_Tax_Estimate_Count BIGINT,
     Investment_Tax_Estimate_Missing_Count BIGINT,
