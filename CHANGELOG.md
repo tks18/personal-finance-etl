@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [13.0.4](https://github.com/tks18/personal-finance-etl/compare/13.0.3...13.0.4) (2026-12-22)
+
+
+### Bug Fixes 🛠
+
+* **tax:** ignore zero-gain reconciliation dust in allowance state ([db282fd](https://github.com/tks18/personal-finance-etl/commit/db282fde96e47e1e23d378f94fa5183c477318dd))
+
+
+### Tests 🧪
+
+* **tax:** verify zero-gain reconciliation dust handling ([31412e6](https://github.com/tks18/personal-finance-etl/commit/31412e698c7f3025b31b76c0a8b78177831b2d41))
+
 ### [13.0.3](https://github.com/tks18/personal-finance-etl/compare/13.0.2...13.0.3) (2026-12-22)
 
 

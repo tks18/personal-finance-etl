@@ -59,11 +59,14 @@ def _tag_disposal_events(df_events: pl.DataFrame) -> pl.DataFrame:
         )
         is_recon = str(r.get("Lot_Source_Type") or "").strip().upper() == "RECONCILIATION"
         is_check_req = str(r.get("Tax_Status") or "").strip().upper() == "CHECK_REQUIRED"
+        raw_gl = r.get("Realized_Gain_Loss")
+        is_nonzero_gl = abs(float(raw_gl)) > 1e-8 if isinstance(raw_gl, (int, float)) else False
+        is_recon_or_check = is_recon or is_check_req
         is_uncertain = eligibility == TaxAllowanceEligibility.UNKNOWN or (
-            eligibility == TaxAllowanceEligibility.ELIGIBLE and (is_recon or is_check_req)
+            eligibility == TaxAllowanceEligibility.ELIGIBLE and is_recon_or_check and is_nonzero_gl
         )
         eligibility_flags.append(
-            eligibility == TaxAllowanceEligibility.ELIGIBLE and not is_uncertain
+            eligibility == TaxAllowanceEligibility.ELIGIBLE and not is_recon_or_check
         )
         uncertain_flags.append(1 if is_uncertain else 0)
     return (

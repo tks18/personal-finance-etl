@@ -1021,3 +1021,57 @@ def test_uncertain_event_propagates_to_liquidation_gains_and_harvest_without_fut
     h_out = HarvestRecommendationCalculator.calculate(lf_harvest, mock_rules).collect()
     assert h_out["Stepup_Eligible"][0] is None
     assert h_out["Harvest_Recommendation"][0] != "HARVEST_LTCG_EXEMPT"
+
+
+def test_zero_gain_reconciliation_dust_does_not_invalidate_fy_tax_estimates(
+    mock_rules: FinancialRules,
+) -> None:
+    """Zero-gain MF rounding/balancing reconciliation plugs stay CHECK_REQUIRED without poisoning FY tax."""
+    fy_table = _make_fy_table(mock_rules, exemption=125_000.0, equity_ltcg_rate=0.10)
+    d = date(2025, 6, 1)
+    events: list[dict[str, object]] = [
+        {
+            "Realized_Event_ID": "DUST_1",
+            "Disposal_Date": date(2025, 4, 16),
+            "Realized_Gain_Loss": 0.0,
+            "Holding_Type": "LTCG",
+            "Tax_Type": "equity",
+            "Tax_Subtype": "mf",
+            "Lot_Source_Type": "RECONCILIATION",
+            "Applied_Rate": None,
+            "Estimated_Tax": None,
+        },
+        {
+            "Realized_Event_ID": "NORM_1",
+            "Disposal_Date": date(2025, 5, 1),
+            "Realized_Gain_Loss": 50_000.0,
+            "Holding_Type": "LTCG",
+            "Tax_Type": "equity",
+            "Tax_Subtype": "listed",
+            "Lot_Source_Type": "PURCHASE",
+            "Applied_Rate": 0.10,
+            "Estimated_Tax": 5_000.0,
+        },
+    ]
+
+    state = build_annual_allowance_state(d, fy_table, events)
+    assert state.estimate_complete is True
+    assert state.remaining_exemption == pytest.approx(75_000.0)
+
+    fy_bridge = compute_fy_eligible_realized_tax(events, fy_table)
+    assert fy_bridge["2025-26"] == pytest.approx((5_000.0, 0.0))
+
+    df_lots = pl.DataFrame(
+        [
+            _lot_row(
+                closing_date=d,
+                isin="INE001",
+                lot_id="L1",
+                tax_type="equity",
+                tax_subtype="listed",
+                unreal_ltcg=100_000.0,
+            )
+        ]
+    )
+    out = allocate_portfolio_liquidation_tax(df_lots, fy_table, events)
+    assert out["LTCG_Tax_If_Sold"][0] == pytest.approx(2_500.0)
