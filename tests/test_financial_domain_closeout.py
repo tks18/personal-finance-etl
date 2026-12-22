@@ -834,3 +834,190 @@ def test_gold_ddl_exposes_investment_by_portfolio_and_tax_bridge_columns() -> No
     assert "CREATE TABLE IF NOT EXISTS gold.investment_by_portfolio" in GOLD_DDL
     assert "Gross_Estimated_Investment_Tax DOUBLE" in GOLD_DDL
     assert "Annual_Exemption_Adjustment DOUBLE" in GOLD_DDL
+
+
+# ---------------------------------------------------------------------------
+# Uncertainty propagation across TaxService bridge, liquidation, and harvest
+# ---------------------------------------------------------------------------
+
+
+def test_reconciliation_disposal_never_fabricates_negative_tax_in_tax_service(
+    mock_rules: FinancialRules,
+) -> None:
+    """Normal eligible disposal + uncertain reconciliation disposal must not yield negative tax."""
+    rules = mock_rules.model_copy(deep=True)
+    rules.assumptions.tax.investment_exclusions.stcg_sub_cat_ids = []
+    rules.assumptions.tax.investment_exclusions.ltcg_sub_cat_ids = []
+    rules.assumptions.tax.heads_of_income = {}
+    rules.assumptions.tax.exempt_income = {}
+    rules.assumptions.tax.residual_income = {}
+
+    df_income, df_sub = _make_empty_tax_inputs()
+    df_macro = _make_macro_df(exemption=125_000.0, equity_ltcg_rate=0.10)
+
+    df_events = pl.DataFrame(
+        [
+            {
+                "Realized_Event_ID": "NORM_1",
+                "Disposal_Date": date(2025, 6, 1),
+                "Realized_Gain_Loss": 50_000.0,
+                "Holding_Type": "LTCG",
+                "Tax_Type": "equity",
+                "Tax_Subtype": "listed",
+                "Lot_Source_Type": "PURCHASE",
+                "Applied_Rate": 0.10,
+                "Estimated_Tax": 5_000.0,
+                "ISIN": "INE001",
+                "Lot_ID": "L_NORM",
+                "Currency_ID": "INR_INR",
+            },
+            {
+                "Realized_Event_ID": "RECON_1",
+                "Disposal_Date": date(2025, 7, 1),
+                "Realized_Gain_Loss": 200_000.0,
+                "Holding_Type": "LTCG",
+                "Tax_Type": "equity",
+                "Tax_Subtype": "listed",
+                "Lot_Source_Type": "RECONCILIATION",
+                "Applied_Rate": 0.10,
+                "Estimated_Tax": 20_000.0,
+                "ISIN": "INE002",
+                "Lot_ID": "L_RECON",
+                "Currency_ID": "INR_INR",
+            },
+        ]
+    )
+
+    result = TaxService(
+        df_income=df_income,
+        df_realized_events=df_events,
+        df_subcategory=df_sub,
+        rules=rules,
+        df_macro_parameters=df_macro,
+    ).run()
+
+    # Silver preserves both rows: normal recognised (5,000), reconciliation CHECK_REQUIRED/None.
+    silver = result["df_f_tax_events"].sort("Source_ID")
+    assert silver.height == 2
+    assert silver.filter(pl.col("Source_ID") == "NORM_1")["Estimated_Tax"][0] == pytest.approx(
+        5_000.0
+    )
+    assert silver.filter(pl.col("Source_ID") == "RECON_1")["Estimated_Tax"][0] is None
+    assert silver.filter(pl.col("Source_ID") == "RECON_1")["Tax_Status"][0] == "CHECK_REQUIRED"
+
+    # Gold retains recognised gross sum (5,000) and marks adjustment/totals unavailable (not -7,500).
+    summary = result["df_p_tax_year_summary"]
+    assert summary["Gross_Estimated_Investment_Tax"][0] == pytest.approx(5_000.0)
+    assert summary["Annual_Exemption_Adjustment"][0] is None
+    assert summary["Total_Estimated_Investment_Tax"][0] is None
+    assert summary["Total_Indicative_Tax_Liability"][0] is None
+    assert summary["Indicative_Net_Tax_Payable"][0] is None
+    assert summary["Investment_Tax_Estimate_Complete"][0] is False
+    assert summary["Total_Tax_Estimate_Complete"][0] is False
+
+
+def test_uncertain_event_propagates_to_liquidation_gains_and_harvest_without_future_leakage(
+    mock_rules: FinancialRules,
+) -> None:
+    """Allowance uncertainty yields NULL only on/after the uncertain event date within the same FY."""
+    fy_table = _make_fy_table(mock_rules, exemption=125_000.0, equity_ltcg_rate=0.10)
+    d_before = date(2025, 6, 1)
+    d_after = date(2025, 8, 15)
+
+    uncertain_events: list[RealizedEventDict] = [
+        {
+            "Realized_Event_ID": "UNK_1",
+            "Disposal_Date": date(2025, 8, 1),
+            "Realized_Gain_Loss": 80_000.0,
+            "Holding_Type": "LTCG",
+            "Tax_Type": "mystery_asset",
+            "Tax_Subtype": "weird",
+            "Applied_Rate": 0.10,
+            "Estimated_Tax": 8_000.0,
+        }
+    ]
+
+    # Before uncertain event: complete state and exact tax calculation.
+    st_before = build_annual_allowance_state(d_before, fy_table, uncertain_events)
+    assert st_before.estimate_complete is True
+    assert st_before.remaining_exemption == pytest.approx(125_000.0)
+
+    # After uncertain event: incomplete state and remaining_exemption=None.
+    st_after = build_annual_allowance_state(d_after, fy_table, uncertain_events)
+    assert st_after.estimate_complete is False
+    assert st_after.remaining_exemption is None
+
+    df_lots = pl.DataFrame(
+        [
+            _lot_row(
+                closing_date=d_before,
+                isin="INE001",
+                lot_id="L1",
+                tax_type="Equity",
+                tax_subtype="Listed",
+                unreal_ltcg=100_000.0,
+            ),
+            _lot_row(
+                closing_date=d_after,
+                isin="INE001",
+                lot_id="L1",
+                tax_type="Equity",
+                tax_subtype="Listed",
+                unreal_ltcg=100_000.0,
+            ),
+            # Non-eligible lot does NOT depend on annual equity allowance.
+            _lot_row(
+                closing_date=d_after,
+                isin="US001",
+                lot_id="L2",
+                tax_type="Equity",
+                tax_subtype="US_Listed",
+                unreal_ltcg=100_000.0,
+            ),
+        ]
+    )
+    allocated = allocate_portfolio_liquidation_tax(df_lots, fy_table, uncertain_events)
+    assert allocated.filter((pl.col("Closing_Date") == d_before) & (pl.col("ISIN") == "INE001"))[
+        "LTCG_Tax_If_Sold"
+    ][0] == pytest.approx(0.0)
+    after_elig = allocated.filter(
+        (pl.col("Closing_Date") == d_after) & (pl.col("ISIN") == "INE001")
+    )
+    assert after_elig["LTCG_Tax_If_Sold"][0] is None
+    assert after_elig["After_Tax_Close_Value"][0] is None
+    assert allocated.filter((pl.col("Closing_Date") == d_after) & (pl.col("ISIN") == "US001"))[
+        "LTCG_Tax_If_Sold"
+    ][0] == pytest.approx(10_000.0)
+
+    # RealizedGainsCalculator sets Equity_LTCG_Exemption=None only on/after uncertain event.
+    class _Ctx:
+        def __init__(self, t: FYMacroParametersTable) -> None:
+            self.fy_table = t
+
+    lf_dates = pl.LazyFrame({"Closing_Date": [d_before, d_after], "Lot_Weight": [1.0, 1.0]})
+    rg = (
+        RealizedGainsCalculator(_Ctx(fy_table))
+        .calculate(lf_dates, [d_before, d_after], uncertain_events)
+        .collect()
+        .sort("Closing_Date")
+    )
+    assert rg["Equity_LTCG_Exemption"][0] == pytest.approx(125_000.0)
+    assert rg["Equity_LTCG_Exemption"][1] is None
+
+    # HarvestRecommendationCalculator must NOT emit HARVEST_LTCG_EXEMPT when allowance is NULL.
+    lf_harvest = pl.LazyFrame(
+        {
+            "Holding_Type": ["LTCG"],
+            "TAX_TYPE": ["Equity"],
+            "TAX_SUBTYPE": ["Listed"],
+            "Unrealized_LTCG": [50_000.0],
+            "Equity_LTCG_Exemption": [None],
+            "Unrealized_Loss": [0.0],
+            "Days_To_LTCG": [0],
+            "P/L": [50_000.0],
+        },
+        schema_overrides={"Equity_LTCG_Exemption": pl.Float64},
+    )
+    h_out = HarvestRecommendationCalculator.calculate(lf_harvest, mock_rules).collect()
+    assert h_out["Stepup_Eligible"][0] is None
+    assert h_out["Harvest_Recommendation"][0] != "HARVEST_LTCG_EXEMPT"
