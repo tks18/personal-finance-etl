@@ -77,6 +77,18 @@ def _is_check_required_event(event: Mapping[str, object]) -> bool:
     return str(event.get("Tax_Status") or "").strip().upper() == "CHECK_REQUIRED"
 
 
+def _is_material_uncertain_event(event: Mapping[str, object]) -> bool:
+    """Return True when a reconciliation/CHECK_REQUIRED event carries non-zero gain/loss.
+
+    Zero-gain fractional dust and balancing reconciliation plugs (abs(gain_loss) <= 1e-8)
+    remain marked CHECK_REQUIRED in Silver for audit visibility, but consume zero annual
+    allowance and must not invalidate an entire FY's tax or liquidation estimates.
+    """
+    if not (_is_reconciliation_event(event) or _is_check_required_event(event)):
+        return False
+    return abs(_finite_float(event.get("Realized_Gain_Loss"), default=0.0)) > 1e-8
+
+
 def _finite_rate(value: object) -> float | None:
     """Return a valid finite tax rate in [0, 1], or None if missing or invalid."""
     if value is None or isinstance(value, bool):
@@ -160,7 +172,8 @@ def build_annual_allowance_state(
         if eligibility != TaxAllowanceEligibility.ELIGIBLE:
             continue
         if _is_reconciliation_event(event) or _is_check_required_event(event):
-            complete = False
+            if _is_material_uncertain_event(event):
+                complete = False
             continue
         gl = _finite_float(event.get("Realized_Gain_Loss"), default=0.0)
         if gl >= 0.0:
@@ -216,7 +229,8 @@ def compute_fy_eligible_realized_tax(
         if eligibility != TaxAllowanceEligibility.ELIGIBLE:
             continue
         if _is_reconciliation_event(event) or _is_check_required_event(event):
-            incomplete_fys.add(fy_sy)
+            if _is_material_uncertain_event(event):
+                incomplete_fys.add(fy_sy)
             continue
 
         rate = _finite_rate(event.get("Applied_Rate"))
