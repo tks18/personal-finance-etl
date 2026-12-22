@@ -333,6 +333,19 @@ instead of staring at two numbers from different months and questioning reality.
 
 ---
 
+## Financial Domain Methodology & Limitations
+
+Core computes indicative analytical metrics under explicit, documented boundaries (not statutory tax filing advice):
+
+- **Shared annual equity LTCG allowance:** Modelled at the single taxpayer/portfolio level per Indian financial year (April 1 boundary) using `Equity_LTCG_Exemption`. Applies strictly to domestic listed equity LTCG (`TAX_TYPE == "equity"`, `TAX_SUBTYPE == "listed"`, `Holding_Type == "LTCG"`). Foreign/US equity, unlisted equity, debt, gold, REIT/InvIT, and unknown classifications do not receive this allowance. For open lots, incremental tax is allocated proportionally across positive eligible gains with deterministic 4-decimal residual rounding. Missing/invalid rates remain `NULL` rather than defaulting to `0`.
+- **Realised FY tax vs dated liquidation tax:** `gold.tax_financial_year_summary` reports FY realised event totals, modelled indicative liability, and signed tax credits. Dated portfolio liquidation tax lives exclusively at `gold.investment_portfolio_summary.Total_Tax_If_Sold` (closing-date grain). Legacy unrealised/harvest-savings alias columns on the FY summary have been removed.
+- **Harvesting signals:** `Stepup_Eligible` marks individual domestic listed equity LTCG candidates under the remaining annual allowance (not a simultaneous tax-free sale batch). `Can_Harvest_Loss` marks loss candidates, not a rupee tax credit.
+- **Maximum drawdown:** Portfolio and group `Max_Drawdown` is the cumulative running minimum of the signed current drawdown on the cash-flow-adjusted index (non-positive and monotonically non-increasing across continuous valid history). Instrument-level drawdown uses asset closing prices.
+- **Liquidation-adjusted XIRR:** `After_Tax_XIRR` computes XIRR from recorded investment cash flows (gross historical disposals) plus the estimated tax-adjusted terminal value at the closing date. It is not the XIRR of fully post-tax historical cash flows. When `after_tax_val` is unavailable, `After_Tax_XIRR` is `NULL`.
+- **FIRE conditional probability & assumptions:** Starting wealth uses market net worth minus a simplified equity LTCG haircut (distinct from portfolio liquidation tax allocation). `Probability_Of_Success_Pct` is retirement survival *conditional* on reaching FI within the accumulation horizon and returns `NULL` when zero paths reach FI. `Months_To_FI_*` percentiles are conditional on hitting FI, and withdrawal statistics reflect surviving trajectories only.
+
+---
+
 # Bronze → Silver → Gold
 
 PFETL uses an explicit analytical warehouse model.
