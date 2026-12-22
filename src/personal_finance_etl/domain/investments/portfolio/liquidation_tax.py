@@ -19,6 +19,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
 
 import polars as pl
@@ -26,13 +27,32 @@ import polars as pl
 from personal_finance_etl.domain.common.dates import get_fy_start_year, to_date_obj
 from personal_finance_etl.domain.investments.contracts import RealizedEventDict
 from personal_finance_etl.domain.market.macro import FYMacroParametersTable
+from personal_finance_etl.domain.tax.classification import (
+    TaxAllowanceEligibility,
+    classify_equity_ltcg_allowance_eligibility,
+)
 
 __all__ = [
+    "AnnualAllowanceState",
     "allocate_portfolio_liquidation_tax",
+    "build_annual_allowance_state",
     "compute_fy_eligible_realized_tax",
     "is_eligible_equity_ltcg",
     "rebuild_after_tax_terminals",
 ]
+
+
+@dataclass(frozen=True)
+class AnnualAllowanceState:
+    """Canonical taxpayer-wide annual equity LTCG allowance state for an FY and date."""
+
+    financial_year: str
+    as_of_date: date
+    annual_exemption: float
+    eligible_realized_gains: float
+    eligible_realized_losses: float
+    remaining_exemption: float
+    estimate_complete: bool
 
 
 def is_eligible_equity_ltcg(
@@ -40,12 +60,57 @@ def is_eligible_equity_ltcg(
     tax_subtype: str | None,
     holding_type: str | None,
 ) -> bool:
-    """Return True only for domestic listed equity LTCG eligible for the shared annual allowance."""
-    if not holding_type or holding_type.strip().upper() != "LTCG":
-        return False
-    tt = (tax_type or "").strip().lower()
-    tst = (tax_subtype or "").strip().lower()
-    return tt == "equity" and tst == "listed"
+    """Return True only when canonical eligibility resolves to ELIGIBLE."""
+    return (
+        classify_equity_ltcg_allowance_eligibility(tax_type, tax_subtype, holding_type)
+        == TaxAllowanceEligibility.ELIGIBLE
+    )
+
+
+def build_annual_allowance_state(
+    as_of_date: date,
+    fy_table: FYMacroParametersTable,
+    realized_events: Sequence[RealizedEventDict] | Sequence[Mapping[str, object]],
+) -> AnnualAllowanceState:
+    """Build the single canonical annual allowance state for one FY and evaluation date."""
+    fy_sy = get_fy_start_year(as_of_date)
+    fy_str = f"{fy_sy}-{str(fy_sy + 1)[-2:]}"
+    exemption = float(fy_table.get_equity_ltcg_exemption(date(fy_sy, 4, 1)))
+
+    gains = 0.0
+    losses = 0.0
+    complete = True
+    for event in realized_events:
+        disp_date = _as_date_obj(event.get("Disposal_Date"))
+        if disp_date is None or get_fy_start_year(disp_date) != fy_sy or disp_date > as_of_date:
+            continue
+        eligibility = classify_equity_ltcg_allowance_eligibility(
+            str(event.get("Tax_Type") or ""),
+            str(event.get("Tax_Subtype") or ""),
+            str(event.get("Holding_Type") or ""),
+        )
+        if eligibility == TaxAllowanceEligibility.UNKNOWN:
+            complete = False
+            continue
+        if eligibility != TaxAllowanceEligibility.ELIGIBLE:
+            continue
+        gl = _finite_float(event.get("Realized_Gain_Loss"), default=0.0)
+        if gl >= 0.0:
+            gains += gl
+        else:
+            losses += gl
+
+    net_realized = gains + losses
+    remaining = max(0.0, exemption - max(0.0, net_realized))
+    return AnnualAllowanceState(
+        financial_year=fy_str,
+        as_of_date=as_of_date,
+        annual_exemption=exemption,
+        eligible_realized_gains=round(gains, 4),
+        eligible_realized_losses=round(losses, 4),
+        remaining_exemption=round(remaining, 4),
+        estimate_complete=complete,
+    )
 
 
 def _finite_rate(value: object) -> float | None:
@@ -137,22 +202,32 @@ def compute_fy_eligible_realized_tax(
 ) -> dict[str, tuple[float, float | None]]:
     """Compute (gross_event_tax, modelled_annual_tax) per FY for eligible equity LTCG events."""
     grouped: dict[int, list[Mapping[str, object]]] = defaultdict(list)
+    unknown_fys: set[int] = set()
     for event in realized_events:
-        if not is_eligible_equity_ltcg(
-            str(event.get("Tax_Type") or ""),
-            str(event.get("Tax_Subtype") or ""),
-            str(event.get("Holding_Type") or ""),
-        ):
-            continue
         disp_date = _as_date_obj(event.get("Disposal_Date"))
         if disp_date is None:
             continue
-        grouped[get_fy_start_year(disp_date)].append(event)
+        fy_sy = get_fy_start_year(disp_date)
+        eligibility = classify_equity_ltcg_allowance_eligibility(
+            str(event.get("Tax_Type") or ""),
+            str(event.get("Tax_Subtype") or ""),
+            str(event.get("Holding_Type") or ""),
+        )
+        if eligibility == TaxAllowanceEligibility.UNKNOWN:
+            unknown_fys.add(fy_sy)
+            continue
+        if eligibility != TaxAllowanceEligibility.ELIGIBLE:
+            continue
+        grouped[fy_sy].append(event)
 
     out: dict[str, tuple[float, float | None]] = {}
-    for fy_sy, events in grouped.items():
+    for fy_sy in sorted(set(grouped.keys()) | unknown_fys):
         fy_str = f"{fy_sy}-{str(fy_sy + 1)[-2:]}"
+        events = grouped.get(fy_sy, [])
         gross_tax = sum(_finite_float(e.get("Estimated_Tax"), 0.0) for e in events)
+        if fy_sy in unknown_fys:
+            out[fy_str] = (round(gross_tax, 4), None)
+            continue
         net_gain = sum(_finite_float(e.get("Realized_Gain_Loss"), 0.0) for e in events)
         exemption = float(fy_table.get_equity_ltcg_exemption(date(fy_sy, 4, 1)))
         rates = {_finite_rate(e.get("Applied_Rate")) for e in events}
@@ -192,7 +267,10 @@ def _allocate_date_group(
         unreal_stcg = max(0.0, _finite_float(row.get("Unrealized_STCG"), 0.0))
 
         if holding == "LTCG":
-            if is_eligible_equity_ltcg(tax_type, tax_subtype, holding):
+            eligibility = classify_equity_ltcg_allowance_eligibility(tax_type, tax_subtype, holding)
+            if eligibility == TaxAllowanceEligibility.UNKNOWN:
+                ltcg_taxes[idx] = None if unreal_ltcg > 0.0 else 0.0
+            elif eligibility == TaxAllowanceEligibility.ELIGIBLE:
                 if unreal_ltcg > 0.0:
                     eligible_pos_indices.append(idx)
                     eligible_rates.add(rate)

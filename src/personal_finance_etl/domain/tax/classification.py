@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import date, datetime
+from enum import StrEnum
 
 import polars as pl
 
@@ -24,13 +25,75 @@ from personal_finance_etl.config.financial_rules import FinancialRules, TaxHeadC
 from personal_finance_etl.domain.common.dates import to_date_obj
 from personal_finance_etl.domain.investments.contracts import RealizedEventDict
 
-__all__ = ["TaxClassifier"]
+__all__ = [
+    "ELIGIBLE_EQUITY_SUBTYPES",
+    "INELIGIBLE_EQUITY_SUBTYPES",
+    "INELIGIBLE_TAX_TYPES",
+    "TaxAllowanceEligibility",
+    "TaxClassifier",
+    "classify_equity_ltcg_allowance_eligibility",
+]
+
+ELIGIBLE_EQUITY_SUBTYPES: frozenset[str] = frozenset(
+    {"listed", "direct", "direct_equity", "mf", "mutual_fund", "equity_mf"}
+)
+INELIGIBLE_EQUITY_SUBTYPES: frozenset[str] = frozenset(
+    {"unlisted", "foreign", "us_listed", "us_stocks", "us_equity", "international"}
+)
+INELIGIBLE_TAX_TYPES: frozenset[str] = frozenset(
+    {"debt", "gold", "sgb", "reit", "invit", "silver", "commodity", "commodities"}
+)
+
+
+class TaxAllowanceEligibility(StrEnum):
+    """Canonical eligibility outcome for the shared annual equity LTCG allowance."""
+
+    ELIGIBLE = "ELIGIBLE"
+    NOT_ELIGIBLE = "NOT_ELIGIBLE"
+    UNKNOWN = "UNKNOWN"
+
+
+def classify_equity_ltcg_allowance_eligibility(
+    tax_type: str | None,
+    tax_subtype: str | None,
+    holding_type: str | None,
+) -> TaxAllowanceEligibility:
+    """Resolve eligibility for the taxpayer-wide annual equity LTCG allowance.
+
+    Recognizes qualifying domestic listed equity and domestic equity-oriented mutual
+    funds (``Equity`` + ``MF``). Foreign/US equity, unlisted equity, debt, gold, SGB,
+    REIT/InvIT, commodities, and short-term holdings are not eligible. Missing or
+    unrecognized classifications return ``UNKNOWN``.
+    """
+    holding = (holding_type or "").strip().upper()
+    if holding not in {"LTCG", "STCG"}:
+        return TaxAllowanceEligibility.UNKNOWN
+    tt = (tax_type or "").strip().lower()
+    if not tt:
+        return TaxAllowanceEligibility.UNKNOWN
+    if holding == "STCG":
+        if tt == "equity" or tt in INELIGIBLE_TAX_TYPES:
+            return TaxAllowanceEligibility.NOT_ELIGIBLE
+        return TaxAllowanceEligibility.UNKNOWN
+    if tt in INELIGIBLE_TAX_TYPES:
+        return TaxAllowanceEligibility.NOT_ELIGIBLE
+    if tt != "equity":
+        return TaxAllowanceEligibility.UNKNOWN
+    tst = (tax_subtype or "").strip().lower()
+    if tst in ELIGIBLE_EQUITY_SUBTYPES:
+        return TaxAllowanceEligibility.ELIGIBLE
+    if tst in INELIGIBLE_EQUITY_SUBTYPES:
+        return TaxAllowanceEligibility.NOT_ELIGIBLE
+    return TaxAllowanceEligibility.UNKNOWN
 
 
 _EQUITY_PREFIX_MAP: dict[str, str] = {
     "listed": "Equity_Listed",
     "direct": "Equity_Listed",
     "direct_equity": "Equity_Listed",
+    "mf": "Equity_Listed",
+    "mutual_fund": "Equity_Listed",
+    "equity_mf": "Equity_Listed",
     "": "Equity_Listed",
     "unlisted": "Equity_Unlisted",
     "foreign": "Default",

@@ -20,6 +20,10 @@ import polars as pl
 from personal_finance_etl.domain.common.dates import get_fy_start_year, to_date_obj
 from personal_finance_etl.domain.investments.contracts import RealizedEventDict
 from personal_finance_etl.domain.market.macro import FYMacroParametersTable
+from personal_finance_etl.domain.tax.classification import (
+    TaxAllowanceEligibility,
+    classify_equity_ltcg_allowance_eligibility,
+)
 
 warnings.filterwarnings(
     "ignore", message="Sortedness of columns cannot be checked when 'by' groups provided"
@@ -33,7 +37,7 @@ class ContextWithFYTable(Protocol):
 
 
 def _tag_disposal_events(df_events: pl.DataFrame) -> pl.DataFrame:
-    """Classify disposal events into Indian tax buckets and holding horizons.
+    """Classify disposal events using the canonical equity LTCG allowance resolver.
 
     Parameters
     ----------
@@ -43,11 +47,22 @@ def _tag_disposal_events(df_events: pl.DataFrame) -> pl.DataFrame:
     Returns
     -------
     pl.DataFrame
-        Dataframe tagged with financial year and LTCG/STCG/Section 112A flags.
+        Dataframe tagged with financial year and LTCG/STCG/canonical eligibility flags.
     """
-    foreign_subtypes = ["us_listed", "us_stocks", "foreign", "us_equity"]
+    eligibility_flags = [
+        classify_equity_ltcg_allowance_eligibility(
+            str(r.get("Tax_Type") or ""),
+            str(r.get("Tax_Subtype") or ""),
+            str(r.get("Holding_Type") or ""),
+        )
+        == TaxAllowanceEligibility.ELIGIBLE
+        for r in df_events.to_dicts()
+    ]
     return (
-        df_events.with_columns(pl.col("Disposal_Date").cast(pl.Date))
+        df_events.with_columns(
+            pl.col("Disposal_Date").cast(pl.Date),
+            pl.Series("_is_eq_allowance_eligible", eligibility_flags, dtype=pl.Boolean),
+        )
         .with_columns(
             pl.when(pl.col("Disposal_Date").dt.month() >= 4)
             .then(pl.col("Disposal_Date").dt.year())
@@ -55,19 +70,14 @@ def _tag_disposal_events(df_events: pl.DataFrame) -> pl.DataFrame:
             .cast(pl.Int64)
             .alias("event_fy_sy")
         )
-        .with_columns(pl.col("Tax_Type").fill_null("equity").str.to_lowercase())
+        .with_columns(pl.col("Tax_Type").fill_null("").str.to_lowercase())
         .with_columns(pl.col("Tax_Subtype").fill_null(""))
         .with_columns(
             pl.when((pl.col("Holding_Type") == "LTCG") & (pl.col("Realized_Gain_Loss") >= 0))
             .then(pl.col("Realized_Gain_Loss"))
             .otherwise(0.0)
             .alias("is_ltcg"),
-            pl.when(
-                (pl.col("Holding_Type") == "LTCG")
-                & (pl.col("Realized_Gain_Loss") >= 0)
-                & (pl.col("Tax_Type") == "equity")
-                & ~pl.col("Tax_Subtype").str.to_lowercase().is_in(foreign_subtypes)
-            )
+            pl.when(pl.col("_is_eq_allowance_eligible") & (pl.col("Realized_Gain_Loss") >= 0))
             .then(pl.col("Realized_Gain_Loss"))
             .otherwise(0.0)
             .alias("is_eq_ltcg"),
@@ -79,12 +89,7 @@ def _tag_disposal_events(df_events: pl.DataFrame) -> pl.DataFrame:
             .then(pl.col("Realized_Gain_Loss"))
             .otherwise(0.0)
             .alias("is_ltcl"),
-            pl.when(
-                (pl.col("Holding_Type") == "LTCG")
-                & (pl.col("Realized_Gain_Loss") < 0)
-                & (pl.col("Tax_Type") == "equity")
-                & ~pl.col("Tax_Subtype").str.to_lowercase().is_in(foreign_subtypes)
-            )
+            pl.when(pl.col("_is_eq_allowance_eligible") & (pl.col("Realized_Gain_Loss") < 0))
             .then(pl.col("Realized_Gain_Loss"))
             .otherwise(0.0)
             .alias("is_eq_ltcl"),
@@ -93,6 +98,7 @@ def _tag_disposal_events(df_events: pl.DataFrame) -> pl.DataFrame:
             .otherwise(0.0)
             .alias("is_stcl"),
         )
+        .drop("_is_eq_allowance_eligible")
     )
 
 

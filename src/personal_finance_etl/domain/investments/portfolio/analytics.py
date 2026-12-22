@@ -22,6 +22,7 @@ from personal_finance_etl.config.financial_rules import FinancialRules
 from personal_finance_etl.domain.common.dates import to_date_obj
 from personal_finance_etl.domain.investments.contracts import CashflowDict, TerminalValueDict
 from personal_finance_etl.domain.market.macro import FYMacroParametersTable
+from personal_finance_etl.domain.tax.classification import ELIGIBLE_EQUITY_SUBTYPES
 
 
 def _build_terminal_records(
@@ -220,9 +221,10 @@ class HarvestRecommendationCalculator:
             (
                 (pl.col("Holding_Type") == "LTCG")
                 & (pl.col("TAX_TYPE").str.to_lowercase() == "equity")
-                # Shared annual equity LTCG allowance applies only to domestic listed equity.
+                # Shared annual equity LTCG allowance uses the canonical eligible subtypes
+                # (domestic listed equity and qualifying domestic equity-oriented mutual funds).
                 # Step-up flags individual candidates under the remaining allowance, not a batch.
-                & (pl.col("TAX_SUBTYPE").str.to_lowercase() == "listed")
+                & pl.col("TAX_SUBTYPE").str.to_lowercase().is_in(sorted(ELIGIBLE_EQUITY_SUBTYPES))
                 & (pl.col("Unrealized_LTCG") > 0)
                 & (pl.col("Unrealized_LTCG") <= pl.col("Equity_LTCG_Exemption"))
             ).alias("Stepup_Eligible"),
