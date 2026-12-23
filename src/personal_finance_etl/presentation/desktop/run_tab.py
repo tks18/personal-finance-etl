@@ -573,8 +573,12 @@ class RunTab(BaseEngineTab):  # pylint: disable=too-many-instance-attributes
                 )
             else:
                 badge_text, text_col, fg_col = f"● Ready · {endpoint}", "#4ADE80", "#062817"
-            detail = f"v{snapshot.runtime.version} (PID {snapshot.runtime.pid})"
-            detail_col = "#64748B"
+            if snapshot.error_message:
+                detail = snapshot.error_message
+                detail_col = "#FBBF24"
+            else:
+                detail = f"v{snapshot.runtime.version} (PID {snapshot.runtime.pid})"
+                detail_col = "#64748B"
         elif status == StudioStatus.STARTING:
             badge_text, text_col, fg_col = "● Starting...", "#38BDF8", "#083344"
             detail, detail_col = "Waiting for /healthz readiness...", "#64748B"
@@ -802,8 +806,30 @@ class RunTab(BaseEngineTab):  # pylint: disable=too-many-instance-attributes
                     text="🔄  Restore Backup",
                 )
 
+    def _guard_studio_refresh(self, action_label: str) -> bool:
+        """Return True and emit a warning if Studio holds the refresh interlock."""
+        if not self.engine.is_studio_refresh_in_progress():
+            return False
+        self.handle_status(
+            self.run_btn,
+            ObservabilityEvent.create(
+                event_code=EventCode.GENERIC_DIAGNOSTIC,
+                message=(
+                    f"Cannot {action_label} while Analytics Studio is running a Core pipeline "
+                    "refresh. Wait for it to finish and try again."
+                ),
+                progress=0.0,
+                severity=DiagnosticSeverity.WARNING,
+                outcome=EventOutcome.FAILED,
+                presentation_kind=PresentationKind.WARNING,
+            ),
+        )
+        return True
+
     def _start_pipeline(self) -> None:
         """Initiate asynchronous pipeline execution from the desktop UI tab."""
+        if self._guard_studio_refresh("start the pipeline"):
+            return
         if self.app_state is not None:
             self.app_state.set_operation(OperationState.PIPELINE_RUNNING, "Pipeline running...")
         self.run_btn.configure(state="disabled", text="Running...")
@@ -817,6 +843,8 @@ class RunTab(BaseEngineTab):  # pylint: disable=too-many-instance-attributes
 
     def _snapshot_db(self) -> None:
         """Trigger an instant database snapshot backup asynchronously."""
+        if self._guard_studio_refresh("create a snapshot"):
+            return
         cfg_path = self.config_path_var.get()
         if not cfg_path:
             return
@@ -890,6 +918,8 @@ class RunTab(BaseEngineTab):  # pylint: disable=too-many-instance-attributes
 
     def _restore_db(self) -> None:
         """Prompt user for snapshot archive and initiate database restoration asynchronously."""
+        if self._guard_studio_refresh("restore a snapshot"):
+            return
         zip_path = filedialog.askopenfilename(
             title="Select Snapshot ZIP",
             filetypes=[("Zip files", "*.zip")],
