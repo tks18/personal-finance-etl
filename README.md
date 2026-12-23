@@ -11,7 +11,8 @@
 <p align="center">
   A local-first personal financial systems engine for ingestion, reconciliation,
   investment accounting, tax evidence, wealth analytics, FIRE simulation,
-  operational lineage and downstream analytics.
+  operational lineage and downstream analytics — with a desktop operator, an unattended CLI,
+  and a connected analytics cockpit.
 </p>
 
 <p align="center">
@@ -26,7 +27,7 @@
 </p>
 
 <p align="center">
-  <strong>Status: Production-stable · Feature-frozen · Maintenance mode 🔒</strong>
+  <strong>Status: Stable · Feature-frozen · Long-term maintenance 🔒</strong>
 </p>
 
 ---
@@ -64,13 +65,18 @@ Then apparently it decided it needed:
 - forensic telemetry;
 - backup/restore;
 - a desktop operator console;
-- and a separate analytics application.
+- a separate analytics application;
+- and eventually, bidirectional desktop integration with that application.
 
 So here we are. 😂
 
 **PFETL Core** is the financial-truth engine of the PFETL ecosystem.
 
 It turns messy personal-finance evidence into a reproducible, reconciled, queryable local financial system.
+
+The payoff is delightfully unexciting: put the new statements in place, refresh the pipeline, and get back to understanding your finances. You can start from Core or from [Analytics Studio](https://github.com/tks18/pfetl-analytics-studio). Same engine, same rules, same financial evidence.
+
+**Built to run your financial life, not become another thing you have to maintain daily.**
 
 ---
 
@@ -180,6 +186,9 @@ flowchart LR
     GOLD --> SQL
     CORE --> CLI
     CORE --> DESKTOP
+    DESKTOP -.->|Launch and supervise| STUDIO
+    STUDIO -.->|Run pipeline| CLI
+    STUDIO -.->|Open configuration| DESKTOP
 ```
 
 ---
@@ -343,7 +352,7 @@ Core computes indicative analytical metrics under explicit, documented boundarie
 - **Harvesting signals:** `Stepup_Eligible` marks individual domestic listed equity LTCG candidates under the remaining annual allowance (not a simultaneous tax-free sale batch). `Can_Harvest_Loss` marks loss candidates, not a rupee tax credit.
 - **Maximum drawdown:** Portfolio and group `Max_Drawdown` is the cumulative running minimum of the signed current drawdown on the cash-flow-adjusted index (non-positive and monotonically non-increasing across continuous valid history). Instrument-level drawdown uses asset closing prices.
 - **Liquidation-adjusted XIRR:** `After_Tax_XIRR` computes XIRR from recorded investment cash flows (gross historical disposals) plus the estimated tax-adjusted terminal value at the closing date. It is not the XIRR of fully post-tax historical cash flows. When `after_tax_val` is unavailable, `After_Tax_XIRR` is `NULL`.
-- **FIRE conditional probability & assumptions:** Starting wealth uses market net worth minus a simplified equity LTCG haircut (distinct from portfolio liquidation tax allocation). `Probability_Of_Success_Pct` is retirement survival *conditional* on reaching FI within the accumulation horizon and returns `NULL` when zero paths reach FI. `Months_To_FI_*` percentiles are conditional on hitting FI, and withdrawal statistics reflect surviving trajectories only.
+- **FIRE conditional probability & assumptions:** Starting wealth uses market net worth minus a simplified equity LTCG haircut (distinct from portfolio liquidation tax allocation). `Probability_Of_Success_Pct` is retirement survival _conditional_ on reaching FI within the accumulation horizon and returns `NULL` when zero paths reach FI. `Months_To_FI_*` percentiles are conditional on hitting FI, and withdrawal statistics reflect surviving trajectories only.
 
 ---
 
@@ -487,6 +496,8 @@ Provider requests are recorded in the Control Plane with:
 
 External data therefore participates in provenance instead of magically appearing inside a valuation.
 
+Benchmark histories retain their own benchmark IDs even when multiple identities use the same provider ticker. Deduplication, date coverage, as-of matching and incremental extraction are isolated by identity when IDs are present. A shared ticker with conflicting currency mappings emits a warning; PFETL does not create a currency-converted price series merely by changing its currency label. Keep the benchmark master aligned with the actual provider quote currency.
+
 ---
 
 # Settings & FinancialRules
@@ -551,6 +562,8 @@ Its job includes:
 The GUI and CLI use the same application/domain engine underneath.
 
 No separate desktop business logic universe.
+
+The desktop is also the configuration authority when Studio is your everyday cockpit. Open Core to edit Settings or FinancialRules, save the changes, and return to Studio for your next refresh. There is no second configuration editor or duplicate financial engine to keep in sync.
 
 ---
 
@@ -701,37 +714,61 @@ The goal is:
 
 # Analytics Studio integration 📊
 
-Core and Studio are separate products with a deliberate local contract.
+**Two applications. One financial system.**
 
-Studio reads:
+Core and [PFETL Analytics Studio](https://github.com/tks18/pfetl-analytics-studio) remain independently installable, with a deliberate two-way local execution contract. You can enter the ecosystem from either side.
 
-- DuckDB;
-- Control Plane SQLite;
-- Settings;
-- FinancialRules;
-- forensic logs;
-- pipeline lock state.
+| Start from Core                                   | Start from Studio                                                      |
+| ------------------------------------------------- | ---------------------------------------------------------------------- |
+| Edit Settings and FinancialRules                  | Select a profile and approved Core installation                        |
+| Run the pipeline and inspect operational evidence | Run the pipeline, monitor live output and reload verified analytics    |
+| Launch and supervise the Studio server            | Open the Core desktop for configuration                                |
+| Switch to financial exploration in Studio         | Review Core Doctor, Status and System Info without leaving the cockpit |
 
-Studio does **not** import Core's domain logic and recompute financial truth independently.
+## Core → Studio
 
-Core's desktop application can also supervise Analytics Studio:
+The desktop operator can resolve and remember Studio installations, launch, stop or restart the local server, open the browser, poll readiness, capture logs, and track when the configured profile requires a restart.
 
-- resolve Studio executable;
-- start;
-- stop;
-- restart;
-- open;
-- poll health;
-- capture logs;
-- notify Studio when the active profile changes;
-- pass `PFETL_STUDIO_OWNER=core-v1` in the managed child process environment;
-- protect active Studio refreshes via the non-destructive `<runtime_file>.refresh.lock` interlock, refusing Stop/Restart/Close and competing Core writes/saves while a refresh is in progress.
+Core passes the exact active profile pair to its managed Studio instance, together with the owner marker `PFETL_STUDIO_OWNER=core-v1` and parent executable, launch mode and PID hints. Studio can validate and pin the launching Core installation rather than asking you to select another one. On Windows it can also attempt to switch focus back to the existing Core desktop.
 
-For standalone packaging, `main.spec` builds a single console-enabled `PFETL.exe` with bundled package metadata so version checks, piped CLI runs, and GUI launches share one executable.
+The parent-executable handoff retains the invocation path for Python virtual environments, including symlinked interpreters.
 
-In unattended `--cron` mode, both `--config` and `--rules` must point to readable, non-empty, valid TOML files (with no `.tmp` mid-save marker); Core exits `0` only on reported completion and nonzero on validation failure, abort, or run failure.
+## Studio → Core
+
+For day-to-day refreshes, run Core directly from Studio. Behind the button is the same CLI you can run manually:
+
+```bash
+pfetl run --config Settings.toml --rules FinancialRules.toml --cron
+```
+
+Studio passes absolute profile paths, captures bounded live CLI output, and verifies the committed publication, producer version and analytical compatibility before reporting success and automatically reloading the workspace.
+
+Configuration stays in Core. Studio can launch the exact profile in the desktop operator with:
+
+```bash
+pfetl gui --config Settings.toml --rules FinancialRules.toml
+```
+
+The Pipeline Control & Diagnostics console also exposes Core's existing `doctor`, `status` and `info` commands. No new remote execution API, duplicate engine or embedded financial logic.
+
+## One Windows distributable, multiple entry points
+
+For standalone packaging, `main.spec` builds a single console-enabled `PFETL.exe` with bundled package metadata. The same executable supports version probes, piped CLI runs and GUI launches. Studio uses hidden-console process creation on Windows for its delegated launches; the native Core desktop remains a separate configuration window.
+
+Installed `pfetl` and `python -m personal_finance_etl` entry points share the same command contract.
+
+## Local operating contract
+
+- Studio reads DuckDB, Control Plane SQLite, Settings, FinancialRules, forensic logs and pipeline lock state. It does not write the financial stores or edit profile TOMLs directly.
+- Core owns all delegated financial writes and the existing `pipeline.lock`.
+- Managed hosts share a separate, non-destructive `<runtime_file>.refresh.lock` interlock to refuse stop/restart/exit during delegated refresh and guard competing Core operations.
+- In unattended `--cron` mode, both configuration paths must be explicit, readable, valid TOML files with no interrupted-save marker. Exit 0 indicates reported completion; failures and aborts return nonzero.
+- Studio checks producer compatibility and publication freshness separately from executable version. A successful process exit alone is not sufficient to claim a successful analytical refresh.
+- Use one pipeline run at a time. Finish the active refresh before switching profiles, editing the profile pair or initiating another Core operation.
 
 So the ecosystem feels integrated without collapsing into one giant package.
+
+> **The engine stays the engine. The cockpit stays the cockpit. Your daily workflow gets simpler.**
 
 ---
 
@@ -960,7 +997,7 @@ Specific inputs, explicit rules, reproducible outputs.
 
 # Project status: maintenance mode 🔒
 
-Core is intentionally feature-frozen.
+Core has reached its feature-complete baseline, including bidirectional Studio integration and the benchmark identity hardening in the 13.1 series. The roadmap now is **long-term maintenance**.
 
 That does not mean dead.
 
@@ -988,6 +1025,10 @@ Changes are **not** automatically justified because:
 
 Stability is allowed to be the feature.
 
+The goal is boring reliability: a clean run, reconciled outputs, a verified publication, and another month of useful financial history.
+
+**The next roadmap is real-world use, not another architecture programme.**
+
 ---
 
 # The PFETL family
@@ -1002,7 +1043,7 @@ Financial truth, ingestion, reconciliation, tax, quant, wealth, FIRE, lineage an
 
 [GitHub](https://github.com/tks18/pfetl-analytics-studio)
 
-Read-only analytics, financial storytelling, charts, Explorer, reports, evidence and forensics on top of Core outputs.
+Read-only analytics, financial storytelling, charts, Explorer, reports, evidence and forensics on top of Core outputs — plus a local execution and diagnostics console that delegates pipeline work back to Core.
 
 The contract is simple:
 
@@ -1054,11 +1095,14 @@ file ingestion
 → recovery
 → operations
 → downstream analytics
+→ bidirectional local integration
 ```
 
 The name stayed.
 
 The scope... evolved.
+
+Now the product gets to do what it was built for: make personal finance easier to understand, run and maintain.
 
 ---
 

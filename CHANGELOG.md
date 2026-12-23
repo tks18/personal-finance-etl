@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [13.1.3](https://github.com/tks18/personal-finance-etl/compare/13.1.2...13.1.3) (2026-12-23)
+
+
+### Docs 📃
+
+* update readme for LTS release ([bbc1429](https://github.com/tks18/personal-finance-etl/commit/bbc14296d7e4ba99afd50ed81b7d90072392482a))
+
 ### [13.1.2](https://github.com/tks18/personal-finance-etl/compare/13.1.1...13.1.2) (2026-12-23)
 
 
