@@ -69,12 +69,13 @@ _POLL_INTERVAL_SECONDS = 0.25
 
 
 def _resolve_parent_core_env() -> dict[str, str]:
-    """Return environment hints identifying the running Core host process."""
+    """Return environment hints identifying the running Core host process.
+
+    Preserves the invocation path via ``os.path.abspath`` without dereferencing
+    virtual-environment interpreter symlinks.
+    """
     is_frozen = bool(getattr(sys, "frozen", False) or getattr(sys, "_MEIPASS", None))
-    try:
-        exe_path = str(Path(sys.executable).resolve())
-    except OSError:
-        exe_path = os.path.abspath(sys.executable)
+    exe_path = os.path.abspath(sys.executable)
     return {
         CORE_PARENT_EXE_ENV: exe_path,
         CORE_PARENT_MODE_ENV: "executable" if is_frozen else "module",
