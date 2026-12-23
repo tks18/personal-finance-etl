@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [13.1.1](https://github.com/tks18/personal-finance-etl/compare/13.1.0...13.1.1) (2026-12-23)
+
+
+### Features 🔥
+
+* **studio:** pass parent host identity env vars to studio ([ace4b2b](https://github.com/tks18/personal-finance-etl/commit/ace4b2b1808a4de82ff246c756795fc292da2bc5))
+
+
+### Tests 🧪
+
+* **studio:** verify parent host identity env handoff ([d125e50](https://github.com/tks18/personal-finance-etl/commit/d125e50bc1a217a8b0322bf7495635a5afc7faa1))
+
 ## [13.1.0](https://github.com/tks18/personal-finance-etl/compare/13.0.4...13.1.0) (2026-12-23)
 
 
