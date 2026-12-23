@@ -39,14 +39,28 @@ class OperationState(StrEnum):
 class AppState:
     """Central state manager for the desktop GUI."""
 
-    def __init__(self, engine: PersonalFinanceEngine) -> None:
+    def __init__(
+        self,
+        engine: PersonalFinanceEngine,
+        *,
+        initial_config_path: str | None = None,
+        initial_rules_path: str | None = None,
+    ) -> None:
         self.engine = engine
 
         recents_cfg = self.engine.get_recent_configs()
         recents_rules = self.engine.get_recent_rules()
 
-        self.active_config_path: str = recents_cfg[0] if recents_cfg else ""
-        self.active_rules_path: str = recents_rules[0] if recents_rules else ""
+        self.active_config_path: str = (
+            initial_config_path
+            if initial_config_path is not None
+            else (recents_cfg[0] if recents_cfg else "")
+        )
+        self.active_rules_path: str = (
+            initial_rules_path
+            if initial_rules_path is not None
+            else (recents_rules[0] if recents_rules else "")
+        )
 
         self.operation_state: OperationState = OperationState.READY
         self.operation_message: str = ""

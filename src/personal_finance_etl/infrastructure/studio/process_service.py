@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import IO, Literal, cast
 
 import psutil
+from filelock import FileLock, Timeout
 
 from personal_finance_etl.contracts.studio import (
     StudioLaunchRequest,
@@ -42,7 +43,14 @@ from personal_finance_etl.contracts.studio import (
 from personal_finance_etl.infrastructure.filesystem.paths import get_temp_dir
 from personal_finance_etl.infrastructure.studio.resolver import resolve_studio_executable
 
-__all__ = ["StudioProcessService"]
+__all__ = ["STUDIO_OWNER_ENV", "STUDIO_OWNER_VALUE", "StudioProcessService"]
+
+STUDIO_OWNER_ENV = "PFETL_STUDIO_OWNER"
+STUDIO_OWNER_VALUE = "core-v1"
+_REFRESH_BUSY_MSG = (
+    "Cannot stop Analytics Studio while a Core pipeline refresh is in progress. "
+    "Wait for the refresh to complete and try again."
+)
 
 _MAX_LOG_LINES = 2000
 _RECENT_STDERR_LIMIT = 15
@@ -103,6 +111,7 @@ class StudioProcessService(StudioProcessController):  # pylint: disable=too-many
         self._lock = threading.RLock()
         self._runtime_dir = runtime_dir or Path(get_temp_dir())
         self._runtime_file = self._runtime_dir / f"studio_runtime_{os.getpid()}.json"
+        self._refresh_lock_path = Path(f"{self._runtime_file.resolve()}.refresh.lock")
 
         self._status: StudioStatus = StudioStatus.STOPPED
         self._runtime: StudioRuntime | None = None
@@ -156,8 +165,37 @@ class StudioProcessService(StudioProcessController):  # pylint: disable=too-many
             self._check_unexpected_exit_locked()
             return self._snapshot_locked()
 
+    def _build_refresh_lock(self) -> FileLock:
+        """Build the shared non-destructive lifecycle interlock for the runtime file."""
+        return FileLock(str(self._refresh_lock_path), preserve_lock_file=True)
+
+    def is_refresh_in_progress(self) -> bool:
+        """Return True if the Studio refresh interlock is currently held by another process."""
+        lock = self._build_refresh_lock()
+        try:
+            lock.acquire(blocking=False)
+        except (Timeout, OSError):
+            return True
+        try:
+            lock.release()
+        except OSError:
+            pass
+        return False
+
+    def _refusal_snapshot_locked(self, message: str) -> StudioStateSnapshot:
+        """Build a refusal snapshot preserving live state without mutating status."""
+        return StudioStateSnapshot(
+            status=self._status,
+            runtime=self._runtime,
+            active_settings_path=self._active_settings_path,
+            active_rules_path=self._active_rules_path,
+            restart_required=self._restart_required,
+            error_message=message,
+            last_exit_code=self._last_exit_code,
+        )
+
     def _cleanup_runtime_file(self) -> None:
-        """Remove the Core-owned runtime metadata file if present."""
+        """Remove the Core-owned runtime metadata file if present (never remove refresh lock)."""
         try:
             self._runtime_file.unlink(missing_ok=True)
         except OSError:
@@ -268,12 +306,15 @@ class StudioProcessService(StudioProcessController):  # pylint: disable=too-many
             self._active_rules_path = request.rules_path
 
             argv = self._build_launch_argv(cmd.argv_prefix, request)
+            child_env = os.environ.copy()
+            child_env[STUDIO_OWNER_ENV] = STUDIO_OWNER_VALUE
             creation_flags = (
                 int(getattr(subprocess, "CREATE_NO_WINDOW", 0)) if sys.platform == "win32" else 0
             )
             try:
                 proc = subprocess.Popen(  # pylint: disable=consider-using-with
                     argv,
+                    env=child_env,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
@@ -436,38 +477,80 @@ class StudioProcessService(StudioProcessController):  # pylint: disable=too-many
                 except OSError:
                     pass
 
+    def _if_stopped_snapshot_locked(self) -> StudioStateSnapshot | None:
+        """Reset to STOPPED and return snapshot if no owned process is active."""
+        self._check_unexpected_exit_locked()
+        if self._process is not None:
+            return None
+        self._status = StudioStatus.STOPPED
+        self._runtime = None
+        self._restart_required = False
+        self._cleanup_runtime_file()
+        return self._snapshot_locked()
+
     def stop(self) -> StudioStateSnapshot:
         """Gracefully stop the owned Analytics Studio child process tree."""
         with self._lock:
-            proc = self._process
-            runtime = self._runtime
-            threads = list(self._reader_threads)
-            if proc is None:
-                self._status = StudioStatus.STOPPED
+            stopped = self._if_stopped_snapshot_locked()
+            if stopped is not None:
+                return stopped
+
+        self._runtime_dir.mkdir(parents=True, exist_ok=True)
+        refresh_lock = self._build_refresh_lock()
+        try:
+            refresh_lock.acquire(blocking=False)
+        except Timeout:
+            with self._lock:
+                stopped = self._if_stopped_snapshot_locked()
+                if stopped is not None:
+                    return stopped
+                return self._refusal_snapshot_locked(_REFRESH_BUSY_MSG)
+        except OSError as exc:
+            with self._lock:
+                stopped = self._if_stopped_snapshot_locked()
+                if stopped is not None:
+                    return stopped
+                return self._refusal_snapshot_locked(
+                    f"Cannot stop Analytics Studio because the refresh interlock could not be acquired ({exc})."
+                )
+
+        try:
+            with self._lock:
+                stopped = self._if_stopped_snapshot_locked()
+                if stopped is not None:
+                    return stopped
+                proc = self._process
+                runtime = self._runtime
+                threads = list(self._reader_threads)
+                if proc is None:
+                    return self._snapshot_locked()
+                self._launch_generation += 1
+                self._status = StudioStatus.STOPPING
+
+            self._terminate_process(proc, runtime=runtime)
+            for thread in threads:
+                thread.join(timeout=1.0)
+
+            with self._lock:
+                self._process = None
+                self._reader_threads = []
                 self._runtime = None
                 self._restart_required = False
+                self._status = StudioStatus.STOPPED
+                self._error_message = None
                 self._cleanup_runtime_file()
                 return self._snapshot_locked()
-            self._launch_generation += 1
-            self._status = StudioStatus.STOPPING
-
-        self._terminate_process(proc, runtime=runtime)
-        for thread in threads:
-            thread.join(timeout=1.0)
-
-        with self._lock:
-            self._process = None
-            self._reader_threads = []
-            self._runtime = None
-            self._restart_required = False
-            self._status = StudioStatus.STOPPED
-            self._error_message = None
-            self._cleanup_runtime_file()
-            return self._snapshot_locked()
+        finally:
+            try:
+                refresh_lock.release()
+            except OSError:
+                pass
 
     def restart(self, request: StudioLaunchRequest) -> StudioStateSnapshot:
-        """Stop the running Studio process and start it with the given request."""
-        self.stop()
+        """Stop the running Studio process and start it only if stop succeeded."""
+        stop_snap = self.stop()
+        if stop_snap.status != StudioStatus.STOPPED:
+            return stop_snap
         return self.start(request)
 
     def open_browser(self) -> bool:
@@ -516,6 +599,7 @@ class StudioProcessService(StudioProcessController):  # pylint: disable=too-many
                 self._restart_required = False
             return self._snapshot_locked()
 
-    def shutdown(self) -> None:
-        """Terminate any owned Studio process on Core application exit."""
-        self.stop()
+    def shutdown(self) -> bool:
+        """Terminate any owned Studio process on Core exit; return True only if stopped."""
+        snap = self.stop()
+        return snap.status == StudioStatus.STOPPED

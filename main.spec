@@ -9,6 +9,7 @@ datas = [
     ('src/personal_finance_etl/presentation/assets', 'presentation/assets'),
 ]
 datas += collect_data_files('personal_finance_etl')
+datas += copy_metadata('personal-finance-etl')
 binaries = []
 
 hiddenimports = [
@@ -67,14 +68,14 @@ exe_cli = EXE(
     a.binaries,
     a.datas,
     [],
-    name='Personal Finance ETL CLI',
+    name='PFETL',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
     upx_exclude=[],
     runtime_tmpdir=None,
-    console=False,
+    console=True,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

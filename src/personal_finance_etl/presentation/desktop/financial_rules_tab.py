@@ -869,6 +869,12 @@ class FinancialRulesTab(ctk.CTkFrame):  # type: ignore[misc]  # pylint: disable=
         bool
             True if saved successfully, False if validation or persistence failed.
         """
+        if self.engine.is_studio_refresh_in_progress():
+            self._set_status(
+                "Cannot save Financial Rules while Analytics Studio is running a Core refresh.",
+                is_error=True,
+            )
+            return False
         if not self.current_filepath:
             return False
 
@@ -928,6 +934,12 @@ class FinancialRulesTab(ctk.CTkFrame):  # type: ignore[misc]  # pylint: disable=
 
     def _on_save_as(self) -> None:
         """Prompt user for target destination and save rules as a new profile."""
+        if self.engine.is_studio_refresh_in_progress():
+            self._set_status(
+                "Cannot save Financial Rules while Analytics Studio is running a Core refresh.",
+                is_error=True,
+            )
+            return
         chosen = filedialog.asksaveasfilename(
             title="Save Financial Rules As",
             defaultextension=".toml",

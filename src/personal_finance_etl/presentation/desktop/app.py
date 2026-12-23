@@ -17,11 +17,13 @@ from __future__ import annotations
 
 import os
 import webbrowser
+from tkinter import messagebox
 
 # Exception TYP-003 [THIRD_PARTY_TYPING_GAP]: customtkinter lacks py.typed marker and complete stubs
 import customtkinter as ctk  # type: ignore[import-untyped]
 from PIL import Image
 
+from personal_finance_etl.application.studio import validate_readable_profile_file
 from personal_finance_etl.bootstrap.container import ServiceContainer
 from personal_finance_etl.contracts.observability import ObservabilityEvent
 from personal_finance_etl.infrastructure.filesystem.paths import resource_path
@@ -58,7 +60,30 @@ ctk.set_default_color_theme("blue")
 class DesktopApp(ctk.CTk):  # type: ignore[misc]
     """Root application window with unified header and synchronized tab navigation."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        initial_config_path: str | None = None,
+        initial_rules_path: str | None = None,
+    ) -> None:
+        explicit_cfg: str | None = None
+        explicit_rules: str | None = None
+        if initial_config_path is not None or initial_rules_path is not None:
+            if not initial_config_path or not initial_rules_path:
+                raise ValueError(
+                    "DesktopApp requires both initial_config_path and initial_rules_path "
+                    "when either is provided."
+                )
+            for raw_path, label in (
+                (initial_config_path, "Settings"),
+                (initial_rules_path, "FinancialRules"),
+            ):
+                err = validate_readable_profile_file(raw_path, label)
+                if err is not None:
+                    raise ValueError(err)
+            explicit_cfg = os.path.abspath(initial_config_path)
+            explicit_rules = os.path.abspath(initial_rules_path)
+
         super().__init__()
         self.title("Personal Finance ETL")
         self.minsize(840, 580)
@@ -69,7 +94,16 @@ class DesktopApp(ctk.CTk):  # type: ignore[misc]
             self.after(200, lambda: self.iconbitmap(icon_path))
 
         self.engine = ServiceContainer().create_engine()
-        self.app_state = AppState(self.engine)
+        if explicit_cfg is not None and explicit_rules is not None:
+            self.app_state = AppState(
+                self.engine,
+                initial_config_path=explicit_cfg,
+                initial_rules_path=explicit_rules,
+            )
+            self.engine.add_recent_config(explicit_cfg)
+            self.engine.add_recent_rules(explicit_rules)
+        else:
+            self.app_state = AppState(self.engine)
 
         # Restore window geometry preference safely
         ui_prefs = self.engine.get_ui_preferences()
@@ -492,10 +526,19 @@ class DesktopApp(ctk.CTk):  # type: ignore[misc]
         except Exception:
             pass
 
+        stopped = False
         try:
-            self.engine.shutdown_studio()
+            stopped = bool(self.engine.shutdown_studio())
         except Exception:
-            pass
+            stopped = False
+
+        if not stopped:
+            messagebox.showwarning(
+                "Analytics Studio Busy",
+                "Analytics Studio is currently running a Core pipeline refresh. "
+                "Please wait for it to finish before closing PFETL Core.",
+            )
+            return
 
         self.destroy()
 

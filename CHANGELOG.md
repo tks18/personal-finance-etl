@@ -2,6 +2,30 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [13.1.0](https://github.com/tks18/personal-finance-etl/compare/13.0.4...13.1.0) (2026-12-23)
+
+
+### Features 🔥
+
+* **cli:** enforce cron profile validation and gui subcommand ([416a133](https://github.com/tks18/personal-finance-etl/commit/416a133e4ea593bea669aed46debaee380839f83))
+* **desktop:** bind explicit profile pair and guard refresh ([19b7e01](https://github.com/tks18/personal-finance-etl/commit/19b7e01642f1564e809b2c7cdb141b4decc64835))
+* **studio:** add refresh lock interlock and owner env contract ([88473d4](https://github.com/tks18/personal-finance-etl/commit/88473d4acc1654fb2714749ea87de736ca038822))
+
+
+### Build System 🏗
+
+* **packaging:** use single console PFETL exe with metadata ([d7fc4ac](https://github.com/tks18/personal-finance-etl/commit/d7fc4ac3c7ed5ee071801b35d4171de5a3220a8d))
+
+
+### Docs 📃
+
+* **readme:** document studio integration cli and lifecycle ([02aeb0e](https://github.com/tks18/personal-finance-etl/commit/02aeb0e2012838ede57c9ae12444f0d0b96009a7))
+
+
+### Tests 🧪
+
+* **integration:** cover launcher entrypoints and interlock ([1d9503e](https://github.com/tks18/personal-finance-etl/commit/1d9503ee0eab092ac54f2adec75cc63f1174bfa8))
+
 ### [13.0.4](https://github.com/tks18/personal-finance-etl/compare/13.0.3...13.0.4) (2026-12-22)
 
 

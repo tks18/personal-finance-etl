@@ -438,6 +438,12 @@ class SettingsTab(ctk.CTkFrame):  # type: ignore[misc]
 
     def save_config(self) -> bool:
         """Validate UI values and atomically persist to current file path (Item 21 & 22)."""
+        if self.engine.is_studio_refresh_in_progress():
+            self._show_banner(
+                "Cannot save Settings while Analytics Studio is running a Core refresh.",
+                is_error=True,
+            )
+            return False
         target_path = self.current_filepath or self.config_path_var.get()
         if not target_path:
             return self.save_config_as()
@@ -494,6 +500,12 @@ class SettingsTab(ctk.CTkFrame):  # type: ignore[misc]
 
     def save_config_as(self) -> bool:
         """Prompt user for target file path and save new configuration profile."""
+        if self.engine.is_studio_refresh_in_progress():
+            self._show_banner(
+                "Cannot save Settings while Analytics Studio is running a Core refresh.",
+                is_error=True,
+            )
+            return False
         initial_dir = (
             str(Path(self.current_filepath).parent) if self.current_filepath else os.getcwd()
         )

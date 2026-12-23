@@ -3,7 +3,7 @@
 Owns
 ----
 - Canonical command-line argument parser for pfetl.
-- Subcommands: run, status, doctor, info, snapshot, restore.
+- Subcommands: run, gui, status, doctor, info, snapshot, restore.
 - Naked invocation routing directly to desktop GUI (DesktopApp).
 - Process initialization with multiprocessing freeze support.
 
@@ -22,6 +22,7 @@ import multiprocessing
 import os
 import sys
 
+from personal_finance_etl.application.studio import validate_readable_profile_file
 from personal_finance_etl.presentation.cli.app import main_cli
 from personal_finance_etl.presentation.desktop.app import DesktopApp
 
@@ -103,6 +104,14 @@ def build_argument_parser() -> argparse.ArgumentParser:
         "-c", "--config", type=str, help="Path to config.toml", default=None
     )
 
+    # 7. gui subcommand (exact profile binding)
+    gui_parser = subparsers.add_parser(
+        "gui",
+        help="Launch the desktop operations console GUI with an exact config/rules pair",
+    )
+    gui_parser.add_argument("-c", "--config", type=str, help="Path to config.toml", default=None)
+    gui_parser.add_argument("-r", "--rules", type=str, help="Path to rules.toml", default=None)
+
     return parser
 
 
@@ -124,7 +133,29 @@ def main() -> None:
     args = parser.parse_args()
 
     # If naked invocation (no subcommand) or explicit --gui requested, launch DesktopApp
-    if args.command is None or getattr(args, "gui", False):
+    if args.command == "gui":
+        raw_cfg: str | None = getattr(args, "config", None)
+        raw_rules: str | None = getattr(args, "rules", None)
+        if bool(raw_cfg) != bool(raw_rules):
+            sys.stderr.write(
+                "Error: 'pfetl gui' requires both --config and --rules when either is provided.\n"
+            )
+            sys.exit(2)
+        if raw_cfg is not None and raw_rules is not None:
+            for raw_path, label in ((raw_cfg, "Settings"), (raw_rules, "FinancialRules")):
+                err = validate_readable_profile_file(raw_path, label)
+                if err is not None:
+                    sys.stderr.write(f"Error: {err}\n")
+                    sys.exit(1)
+            app = DesktopApp(
+                initial_config_path=os.path.abspath(raw_cfg),
+                initial_rules_path=os.path.abspath(raw_rules),
+            )
+        else:
+            app = DesktopApp()
+        # Exception TYP-003 [THIRD_PARTY_TYPING_GAP]: CustomTkinter untyped mainloop dispatch
+        app.mainloop()  # pyright: ignore[reportUnknownMemberType]
+    elif args.command is None or getattr(args, "gui", False):
         app = DesktopApp()
         # Exception TYP-003 [THIRD_PARTY_TYPING_GAP]: CustomTkinter untyped mainloop dispatch
         app.mainloop()  # pyright: ignore[reportUnknownMemberType]

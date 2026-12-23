@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -14,6 +15,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from filelock import FileLock
 
 from personal_finance_etl.application.facade import PersonalFinanceEngine
 from personal_finance_etl.application.operator import OperatorService
@@ -21,10 +23,16 @@ from personal_finance_etl.application.studio import StudioLifecycleService
 from personal_finance_etl.contracts.operator import StudioHealth
 from personal_finance_etl.contracts.studio import (
     StudioLaunchRequest,
+    StudioRuntime,
+    StudioStateSnapshot,
     StudioStatus,
 )
 from personal_finance_etl.infrastructure.preferences.repository import PreferencesManager
-from personal_finance_etl.infrastructure.studio.process_service import StudioProcessService
+from personal_finance_etl.infrastructure.studio.process_service import (
+    STUDIO_OWNER_ENV,
+    STUDIO_OWNER_VALUE,
+    StudioProcessService,
+)
 from personal_finance_etl.infrastructure.studio.resolver import (
     StudioCommand,
     resolve_studio_executable,
@@ -199,10 +207,12 @@ def test_process_service_launch_health_logs_stop_and_restart(tmp_path: Path) -> 
     svc = StudioProcessService(runtime_dir=rt_dir)
 
     captured_argvs: list[list[str]] = []
+    captured_envs: list[dict[str, str] | None] = []
     procs: list[_FakeProcess] = []
 
-    def _fake_popen(argv: list[str], **_kwargs: Any) -> _FakeProcess:
+    def _fake_popen(argv: list[str], **kwargs: Any) -> _FakeProcess:
         captured_argvs.append(argv)
+        captured_envs.append(kwargs.get("env"))
         rt_idx = argv.index("--runtime-file") + 1
         rt_path = Path(argv[rt_idx])
         rt_path.parent.mkdir(parents=True, exist_ok=True)
@@ -254,6 +264,8 @@ def test_process_service_launch_health_logs_stop_and_restart(tmp_path: Path) -> 
             )
         )
         assert snap.status == StudioStatus.STARTING
+        assert captured_envs[0] is not None
+        assert captured_envs[0][STUDIO_OWNER_ENV] == STUDIO_OWNER_VALUE
         assert "--no-browser" in captured_argvs[0]
         assert str(settings_a) in captured_argvs[0]
         assert str(rules_a) in captured_argvs[0]
@@ -396,4 +408,145 @@ def test_doctor_includes_analytics_studio_health_check() -> None:
     studio_warn = [c for c in report_missing.checks if c.name == "Analytics Studio"]
     assert len(studio_warn) == 1
     assert studio_warn[0].status == "WARN"
+
+
+def test_process_service_refresh_lock_refuses_stop_restart_and_shutdown(tmp_path: Path) -> None:
+    settings, rules = _write_profile(tmp_path, "locked")
+    svc = StudioProcessService(runtime_dir=tmp_path / "rt")
+    lock_path = svc._refresh_lock_path
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+
+    proc = _FakeProcess(pid=999_999_995)
+    runtime = StudioRuntime(
+        pid=999_999_995,
+        host="127.0.0.1",
+        port=54321,
+        health_url="http://127.0.0.1:54321/healthz",
+        version="2.1.0",
+        started_at="2026-12-23T00:00:00Z",
+    )
+    with svc._lock:
+        svc._process = proc  # type: ignore[assignment]
+        svc._runtime = runtime
+        svc._status = StudioStatus.READY
+
+    # Hold lock from an independent child process to prove cross-process OS semantics
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys, time; from filelock import FileLock; "
+                "lk = FileLock(sys.argv[1], preserve_lock_file=True); "
+                "lk.acquire(); print('LOCKED', flush=True); "
+                "sys.stdin.readline(); lk.release()"
+            ),
+            str(lock_path),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == "LOCKED"
+        assert svc.is_refresh_in_progress() is True
+
+        refused_stop = svc.stop()
+        assert refused_stop.status == StudioStatus.READY
+        assert refused_stop.error_message is not None
+        assert "refresh" in refused_stop.error_message.lower()
+        assert proc.terminated is False
+        # Clean state is not permanently polluted
+        assert svc.get_state().status == StudioStatus.READY
+        assert svc.get_state().error_message is None
+
+        with patch(
+            "personal_finance_etl.infrastructure.studio.process_service.subprocess.Popen"
+        ) as mock_popen:
+            refused_restart = svc.restart(
+                StudioLaunchRequest(settings_path=str(settings), rules_path=str(rules))
+            )
+            assert refused_restart.status == StudioStatus.READY
+            mock_popen.assert_not_called()
+
+        assert svc.shutdown() is False
+        assert proc.terminated is False
+    finally:
+        if holder.stdin is not None:
+            holder.stdin.write("\n")
+            holder.stdin.flush()
+        holder.wait(timeout=5.0)
+
+    assert svc.is_refresh_in_progress() is False
+    assert lock_path.exists()
+    assert svc.shutdown() is True
+    assert proc.terminated is True
+    assert svc.get_state().status == StudioStatus.STOPPED
+    assert lock_path.exists()
+
+
+def test_lifecycle_service_invalid_restart_respects_stop_refusal(tmp_path: Path) -> None:
+    ctrl = MagicMock()
+    refusal = StudioStateSnapshot(
+        status=StudioStatus.READY,
+        error_message="Refresh in progress.",
+    )
+    ctrl.stop.return_value = refusal
+    svc = StudioLifecycleService(controller=ctrl)
+
+    result = svc.restart(str(tmp_path / "missing.toml"), str(tmp_path / "missing_rules.toml"))
+    assert result is refusal
+    ctrl.stop.assert_called_once()
+
+
+def test_run_tab_guards_competing_actions_during_studio_refresh(
+    tk_root: Any, tmp_path: Path
+) -> None:
+    settings, rules = _write_profile(tmp_path, "guard")
+    engine = PersonalFinanceEngine()
+    app_state = AppState(engine)
+    app_state.set_active_config(str(settings))
+    app_state.set_active_rules(str(rules))
+    run_tab = RunTab(tk_root, engine=engine, app_state=app_state)
+
+    with (
+        patch.object(engine, "is_studio_refresh_in_progress", return_value=True),
+        patch.object(engine, "run_pipeline_async") as mock_run,
+        patch.object(engine, "snapshot_database") as mock_snap,
+        patch.object(engine, "restore_database") as mock_restore,
+    ):
+        run_tab._start_pipeline()
+        run_tab._snapshot_db()
+        run_tab._restore_db()
+
+    mock_run.assert_not_called()
+    mock_snap.assert_not_called()
+    mock_restore.assert_not_called()
+
+
+def test_desktop_on_close_vetoes_when_shutdown_refused() -> None:
+    from personal_finance_etl.presentation.desktop.app import DesktopApp
+
+    fake_app = MagicMock()
+    fake_app._config_tab = None
+    fake_app._logs_tab = None
+    fake_app.active_tab_id = "run"
+    fake_app.geometry.return_value = "1020x740"
+    fake_app.engine.shutdown_studio.return_value = False
+
+    with patch("personal_finance_etl.presentation.desktop.app.messagebox.showwarning") as mock_warn:
+        DesktopApp._on_close(fake_app)
+
+    mock_warn.assert_called_once()
+    fake_app.destroy.assert_not_called()
+
+
+def test_refresh_lock_preserves_lock_file_after_release(tmp_path: Path) -> None:
+    lock_file = tmp_path / "rt.refresh.lock"
+    lk = FileLock(str(lock_file), preserve_lock_file=True)
+    with lk:
+        assert lock_file.exists()
+    assert lock_file.exists()
 
