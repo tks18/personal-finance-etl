@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [13.1.2](https://github.com/tks18/personal-finance-etl/compare/13.1.1...13.1.2) (2026-12-23)
+
+
+### Bug Fixes 🛠
+
+* **benchmark:** key silver series and cache by benchmark id ([84ae6d8](https://github.com/tks18/personal-finance-etl/commit/84ae6d8f72c7c8998231217e680fe5561702188a))
+* **studio:** preserve venv symlink in parent host handoff ([81a4147](https://github.com/tks18/personal-finance-etl/commit/81a41476979db2d6d7d5593307d539b50b3b4aef))
+
+
+### Tests 🧪
+
+* **benchmark:** cover identity isolation and venv handoff ([54058c7](https://github.com/tks18/personal-finance-etl/commit/54058c75003955c315b92e66e3ac07875d1a36d5))
+
 ### [13.1.1](https://github.com/tks18/personal-finance-etl/compare/13.1.0...13.1.1) (2026-12-23)
 
 
