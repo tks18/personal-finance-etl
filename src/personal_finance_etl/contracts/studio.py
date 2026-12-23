@@ -125,6 +125,10 @@ class StudioProcessController(Protocol):
         """Mark restart_required if active Core profile differs from running Studio."""
         ...
 
-    def shutdown(self) -> None:
-        """Terminate any owned Studio process on Core application exit."""
+    def is_refresh_in_progress(self) -> bool:
+        """Return True if the managed Studio runtime refresh interlock is currently held."""
+        ...
+
+    def shutdown(self) -> bool:
+        """Terminate any owned Studio process on Core exit; return True only if stopped."""
         ...

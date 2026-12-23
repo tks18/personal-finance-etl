@@ -494,10 +494,17 @@ class PersonalFinanceEngine:  # pylint: disable=too-many-public-methods
         """Notify Studio lifecycle service that Core's active profile changed."""
         return self._get_studio_service().notify_profile_changed(settings_path, rules_path)
 
-    def shutdown_studio(self) -> None:
-        """Terminate any owned Analytics Studio child process on Core shutdown."""
+    def is_studio_refresh_in_progress(self) -> bool:
+        """Return True if the managed Studio refresh interlock is currently held."""
+        if self._studio_service is None:
+            return False
+        return self._studio_service.is_refresh_in_progress()
+
+    def shutdown_studio(self) -> bool:
+        """Terminate any owned Studio child process on Core shutdown; return True only if stopped."""
         if self._studio_service is not None:
-            self._studio_service.shutdown()
+            return self._studio_service.shutdown()
+        return True
 
     @staticmethod
     def _create_malformed_event_row(raw_text: str, line_no: int, error_msg: str) -> dict[str, Any]:

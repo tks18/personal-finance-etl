@@ -26,11 +26,15 @@ from personal_finance_etl.contracts.studio import (
     StudioStatus,
 )
 
-__all__ = ["StudioLifecycleService"]
+__all__ = [
+    "StudioLifecycleService",
+    "validate_profile_file",
+    "validate_readable_profile_file",
+]
 
 
-def _validate_profile_file(path_str: str, label: str) -> str | None:
-    """Verify a TOML profile file exists, is a regular file, and is not mid-save."""
+def validate_profile_file(path_str: str, label: str) -> str | None:
+    """Verify a TOML profile file exists, is a regular file, is readable, and is not mid-save."""
     if not path_str or not path_str.strip():
         return f"No active {label} file is selected."
     path = Path(path_str)
@@ -47,6 +51,24 @@ def _validate_profile_file(path_str: str, label: str) -> str | None:
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         return f"Active {label} file is invalid ({exc})."
     return None
+
+
+def validate_readable_profile_file(path_str: str, label: str) -> str | None:
+    """Verify a profile path exists, is a regular file, and is readable without schema validation."""
+    if not path_str or not path_str.strip():
+        return f"No {label} file path was provided."
+    path = Path(path_str)
+    if not path.is_file():
+        return f"{label} file does not exist or is not a regular file: {path_str}"
+    try:
+        with path.open("rb") as handle:
+            handle.read(1)
+    except OSError as exc:
+        return f"{label} file is unreadable ({exc}): {path_str}"
+    return None
+
+
+_validate_profile_file = validate_profile_file
 
 
 class StudioLifecycleService:
@@ -129,7 +151,9 @@ class StudioLifecycleService:
         """Stop and relaunch Studio with the current active profile."""
         err = self._validate_profile_pair(settings_path, rules_path)
         if err is not None:
-            self._controller.stop()
+            stop_snap = self._controller.stop()
+            if stop_snap.status != StudioStatus.STOPPED:
+                return stop_snap
             self._last_validation_error = (
                 "Studio could not restart because the active Settings/FinancialRules profile is "
                 f"invalid. {err}"
@@ -165,7 +189,11 @@ class StudioLifecycleService:
         abs_rules = os.path.abspath(rules_path) if rules_path else ""
         return self._controller.notify_profile_changed(abs_settings, abs_rules)
 
-    def shutdown(self) -> None:
-        """Terminate any owned Studio process on Core shutdown."""
+    def is_refresh_in_progress(self) -> bool:
+        """Return True if the managed Studio runtime refresh interlock is currently held."""
+        return self._controller.is_refresh_in_progress()
+
+    def shutdown(self) -> bool:
+        """Terminate any owned Studio process on Core shutdown; return True only if stopped."""
         self._last_validation_error = None
-        self._controller.shutdown()
+        return self._controller.shutdown()
