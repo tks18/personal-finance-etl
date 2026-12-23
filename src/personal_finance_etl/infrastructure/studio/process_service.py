@@ -43,10 +43,20 @@ from personal_finance_etl.contracts.studio import (
 from personal_finance_etl.infrastructure.filesystem.paths import get_temp_dir
 from personal_finance_etl.infrastructure.studio.resolver import resolve_studio_executable
 
-__all__ = ["STUDIO_OWNER_ENV", "STUDIO_OWNER_VALUE", "StudioProcessService"]
+__all__ = [
+    "CORE_PARENT_EXE_ENV",
+    "CORE_PARENT_MODE_ENV",
+    "CORE_PARENT_PID_ENV",
+    "STUDIO_OWNER_ENV",
+    "STUDIO_OWNER_VALUE",
+    "StudioProcessService",
+]
 
 STUDIO_OWNER_ENV = "PFETL_STUDIO_OWNER"
 STUDIO_OWNER_VALUE = "core-v1"
+CORE_PARENT_EXE_ENV = "PFETL_CORE_PARENT_EXE"
+CORE_PARENT_MODE_ENV = "PFETL_CORE_PARENT_MODE"  # "executable" | "module"
+CORE_PARENT_PID_ENV = "PFETL_CORE_PARENT_PID"
 _REFRESH_BUSY_MSG = (
     "Cannot stop Analytics Studio while a Core pipeline refresh is in progress. "
     "Wait for the refresh to complete and try again."
@@ -56,6 +66,20 @@ _MAX_LOG_LINES = 2000
 _RECENT_STDERR_LIMIT = 15
 _STOP_GRACE_SECONDS = 5.0
 _POLL_INTERVAL_SECONDS = 0.25
+
+
+def _resolve_parent_core_env() -> dict[str, str]:
+    """Return environment hints identifying the running Core host process."""
+    is_frozen = bool(getattr(sys, "frozen", False) or getattr(sys, "_MEIPASS", None))
+    try:
+        exe_path = str(Path(sys.executable).resolve())
+    except OSError:
+        exe_path = os.path.abspath(sys.executable)
+    return {
+        CORE_PARENT_EXE_ENV: exe_path,
+        CORE_PARENT_MODE_ENV: "executable" if is_frozen else "module",
+        CORE_PARENT_PID_ENV: str(os.getpid()),
+    }
 
 
 def _probe_healthz(health_url: str, timeout: float = 0.75) -> dict[str, object] | None:
@@ -308,6 +332,7 @@ class StudioProcessService(StudioProcessController):  # pylint: disable=too-many
             argv = self._build_launch_argv(cmd.argv_prefix, request)
             child_env = os.environ.copy()
             child_env[STUDIO_OWNER_ENV] = STUDIO_OWNER_VALUE
+            child_env.update(_resolve_parent_core_env())
             creation_flags = (
                 int(getattr(subprocess, "CREATE_NO_WINDOW", 0)) if sys.platform == "win32" else 0
             )
