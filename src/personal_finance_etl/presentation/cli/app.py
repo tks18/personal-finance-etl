@@ -19,6 +19,7 @@ Does not own
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 
@@ -36,6 +37,7 @@ from rich.prompt import Confirm, Prompt
 from rich.table import Table
 
 from personal_finance_etl.application.facade import PersonalFinanceEngine
+from personal_finance_etl.application.studio import validate_profile_file
 from personal_finance_etl.bootstrap.container import ServiceContainer
 from personal_finance_etl.contracts.observability import (
     EventCode,
@@ -327,6 +329,7 @@ def _handle_info(args: argparse.Namespace) -> None:
 def _run_etl_progress(engine: PersonalFinanceEngine, config_path: str, rules_path: str) -> bool:
     """Run pipeline with rich progress bar visualization and terminal event rendering."""
     pipeline_success = False
+    terminal_failed = False
 
     with Progress(
         SpinnerColumn(),
@@ -346,9 +349,12 @@ def _run_etl_progress(engine: PersonalFinanceEngine, config_path: str, rules_pat
         )
 
         def on_status(status: ObservabilityEvent) -> None:
-            nonlocal pipeline_success
+            nonlocal pipeline_success, terminal_failed
             narrative_sink.emit(status)
-            if status.event_code == EventCode.RUN_COMPLETED:
+            if status.event_code in (EventCode.RUN_FAILED, EventCode.RUN_ABORTED):
+                terminal_failed = True
+                pipeline_success = False
+            elif status.event_code == EventCode.RUN_COMPLETED and not terminal_failed:
                 pipeline_success = True
 
         monitor_thread = engine.run_pipeline_async(config_path, rules_path, on_status)
@@ -356,13 +362,13 @@ def _run_etl_progress(engine: PersonalFinanceEngine, config_path: str, rules_pat
         try:
             while monitor_thread.is_alive():
                 monitor_thread.join(timeout=0.2)
-            if pipeline_success:
+            if pipeline_success and not terminal_failed:
                 progress.update(main_task, completed=100.0)
         except KeyboardInterrupt:
             progress.console.print("\n[bold red]Pipeline forcefully terminated by user.[/bold red]")
             sys.exit(1)
 
-    return pipeline_success
+    return pipeline_success and not terminal_failed
 
 
 def _prompt_next_iteration(config_path: str, rules_path: str) -> tuple[str | None, str | None]:
@@ -455,11 +461,24 @@ def main_cli(args: argparse.Namespace) -> None:
         _handle_restore(engine, config_path, restore_target)
     elif command in ("run", "cli"):
         cron_mode: bool = bool(getattr(args, "cron", False))
-        if not cron_mode:
-            print_bootloader()
-        engine = ServiceContainer().create_engine()
         config_path = getattr(args, "config", None)
         rules_path = getattr(args, "rules", None)
+        if cron_mode:
+            if not config_path or not rules_path:
+                sys.stderr.write(
+                    "Error: 'pfetl run --cron' requires explicit --config and --rules files.\n"
+                )
+                sys.exit(2)
+            for raw_path, label in ((config_path, "Settings"), (rules_path, "FinancialRules")):
+                err = validate_profile_file(raw_path, label)
+                if err is not None:
+                    sys.stderr.write(f"Error: {err}\n")
+                    sys.exit(1)
+            config_path = os.path.abspath(config_path)
+            rules_path = os.path.abspath(rules_path)
+        else:
+            print_bootloader()
+        engine = ServiceContainer().create_engine()
         auto_mode: bool = bool(getattr(args, "auto", False)) or cron_mode
         while True:
             config_path, rules_path = _run_cli_pipeline_iteration(
