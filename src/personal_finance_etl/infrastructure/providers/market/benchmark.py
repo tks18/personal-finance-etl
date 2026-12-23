@@ -173,6 +173,47 @@ class BenchmarkExtractor:
             pl.col("Close").is_null().alias("Is_Closure_Gap"),
         )
 
+    @staticmethod
+    def _validate_benchmark_master(df_m: pl.DataFrame) -> None:
+        """Validate benchmark master schema, uniqueness, and shared-ticker currency warnings."""
+        required_cols = ["ID", "Benchmark_Name", "yF_Ticker", "CURRENCY_ID"]
+        missing_cols = [c for c in required_cols if c not in df_m.columns]
+        if missing_cols:
+            raise ValueError(f"Missing columns in Benchmark Master: {missing_cols}")
+
+        seen_ids: set[str] = set()
+        ticker_currencies: dict[str, dict[str, list[str]]] = {}
+        for row in df_m.to_dicts():
+            bench_id = str(row.get("ID") or "").strip()
+            ticker = str(row.get("yF_Ticker") or "").strip()
+            currency_id = str(row.get("CURRENCY_ID") or "").strip()
+            if not bench_id:
+                raise ValueError("Benchmark Master contains a row with a missing or empty ID.")
+            if bench_id in seen_ids:
+                raise ValueError(f"Benchmark Master contains duplicate benchmark ID: {bench_id!r}")
+            seen_ids.add(bench_id)
+            if not ticker:
+                raise ValueError(
+                    f"Benchmark Master entry {bench_id!r} has a missing or empty yF_Ticker."
+                )
+            if not currency_id:
+                raise ValueError(
+                    f"Benchmark Master entry {bench_id!r} has a missing or empty CURRENCY_ID."
+                )
+            ticker_currencies.setdefault(ticker, {}).setdefault(currency_id, []).append(bench_id)
+
+        for ticker, curr_map in sorted(ticker_currencies.items()):
+            if len(curr_map) > 1:
+                detail = ", ".join(
+                    f"{curr}: {sorted(ids)}" for curr, ids in sorted(curr_map.items())
+                )
+                diagnostics.warning(
+                    "Benchmark Master maps shared ticker %r to multiple CURRENCY_ID values (%s). "
+                    "Identities will remain isolated by benchmark ID without automatic FX conversion.",
+                    ticker,
+                    detail,
+                )
+
     def _fetch_ticker_delta(
         self,
         row: Mapping[str, object],
@@ -180,7 +221,7 @@ class BenchmarkExtractor:
         end_dt: date,
         max_cached_date: date | None,
     ) -> ExtractorEntityResult:
-        """Fetch delta observations for a single benchmark ticker.
+        """Fetch delta observations for a single benchmark identity.
 
         Parameters
         ----------
@@ -191,30 +232,32 @@ class BenchmarkExtractor:
         end_dt : date
             Global requested end boundary.
         max_cached_date : date | None
-            Latest cached date in Bronze for this ticker.
+            Latest cached date in Bronze for this benchmark ID.
 
         Returns
         -------
         ExtractorEntityResult
             Result container with status, payload, and diagnostics.
         """
-        ticker = str(row.get("yF_Ticker", "")).strip()
+        bench_id = str(row.get("ID") or "").strip()
+        ticker = str(row.get("yF_Ticker") or "").strip()
         if not ticker:
-            diagnostics.debug("Benchmark Extractor: Skipping empty ticker %s", row.get("ID"))
+            diagnostics.debug("Benchmark Extractor: Skipping empty ticker %s", bench_id)
             return ExtractorEntityResult(
-                entity=str(row.get("ID", "Unknown")),
+                entity=bench_id or "Unknown",
                 status=ExtractorEntityStatus.INVALID_PAYLOAD,
-                message=f"Warning: Skipping empty ticker {row.get('ID')}",
+                message=f"Warning: Skipping empty ticker {bench_id}",
                 attempt_count=0,
                 requested_start=start_dt,
                 requested_end=end_dt,
                 failure_class="InvalidPayloadError",
-                final_error=f"Skipping empty ticker {row.get('ID')}",
+                final_error=f"Skipping empty ticker {bench_id}",
             )
 
+        entity_label = bench_id or ticker
         hist_pd, fetch_start, attempts_done, early_res = fetch_ticker_raw_history(
             ticker=ticker,
-            entity_label=ticker,
+            entity_label=entity_label,
             start_dt=start_dt,
             end_dt=end_dt,
             max_cached_date=max_cached_date,
@@ -231,16 +274,21 @@ class BenchmarkExtractor:
             ticker, hist_pd, drop_threshold=self.anomalous_drop_threshold
         )
 
-        msg = f"✓ API Fetched {ticker} ({fetch_start} to {end_dt}) - {df_new.height} rows"
+        msg = (
+            f"✓ API Fetched {entity_label} ({ticker}, {fetch_start} to {end_dt}) "
+            f"- {df_new.height} rows"
+        )
         if warn_msg:
             msg += f". {warn_msg}"
 
         return ExtractorEntityResult(
-            entity=ticker,
+            entity=entity_label,
             status=ExtractorEntityStatus.SUCCESS,
             message=msg,
             df=df_new,
-            context={"anomalous_drops": drop_dts} if drop_dts else {},
+            context={"anomalous_drops": drop_dts, "ticker": ticker}
+            if drop_dts
+            else {"ticker": ticker},
             attempt_count=attempts_done,
             requested_start=fetch_start,
             requested_end=end_dt,
@@ -248,7 +296,7 @@ class BenchmarkExtractor:
 
     @staticmethod
     def _build_cache_map(df_bronze_cached: pl.DataFrame) -> dict[str, date]:
-        """Build dictionary of latest cached observation dates per ticker.
+        """Build dictionary of latest cached observation dates per benchmark ID.
 
         Parameters
         ----------
@@ -258,9 +306,9 @@ class BenchmarkExtractor:
         Returns
         -------
         dict[str, date]
-            Mapping of ticker symbol to latest cached observation date.
+            Mapping of benchmark ID to latest cached observation date.
         """
-        return build_bronze_cache_map(df_bronze_cached, key_column="yF_Ticker")
+        return build_bronze_cache_map(df_bronze_cached, key_column="ID")
 
     def _record_future_result(
         self,
@@ -315,10 +363,7 @@ class BenchmarkExtractor:
         ExtractionBatchResult
             Container holding combined delta observations, status, and raw files.
         """
-        required_cols = ["ID", "Benchmark_Name", "yF_Ticker", "CURRENCY_ID"]
-        missing_cols = [c for c in required_cols if c not in df_m.columns]
-        if missing_cols:
-            raise ValueError(f"Missing columns in Benchmark Master: {missing_cols}")
+        self._validate_benchmark_master(df_m)
 
         tickers_df = df_m.to_dicts()
         total = len(tickers_df)
@@ -330,16 +375,14 @@ class BenchmarkExtractor:
             end_date=global_end_date,
         )
         batch_result.requested_entities = [
-            str(r.get("yF_Ticker", "")).strip()
-            for r in tickers_df
-            if str(r.get("yF_Ticker", "")).strip()
+            str(r.get("ID", "")).strip() for r in tickers_df if str(r.get("ID", "")).strip()
         ]
 
         cache_map = self._build_cache_map(df_bronze_cached)
         self._emit_event(
             ObservabilityEvent.create(
                 event_code=EventCode.MARKET_FETCH_START,
-                message=f"Starting benchmark extractor for {total} tickers...",
+                message=f"Starting benchmark extractor for {total} benchmark(s)...",
                 progress=0.1,
                 severity=DiagnosticSeverity.INFO,
                 outcome=EventOutcome.COMPLETED,
@@ -355,8 +398,8 @@ class BenchmarkExtractor:
                     row,
                     global_start_date,
                     global_end_date,
-                    cache_map.get(str(row.get("yF_Ticker", "")).strip()),
-                ): str(row.get("yF_Ticker", "Unknown"))
+                    cache_map.get(str(row.get("ID", "")).strip()),
+                ): str(row.get("ID", "Unknown")).strip()
                 for row in tickers_df
             }
 

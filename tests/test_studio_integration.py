@@ -276,7 +276,7 @@ def test_process_service_launch_health_logs_stop_and_restart(tmp_path: Path) -> 
             if (getattr(sys, "frozen", False) or getattr(sys, "_MEIPASS", None))
             else "module"
         )
-        assert captured_envs[0][CORE_PARENT_EXE_ENV] == str(Path(sys.executable).resolve())
+        assert captured_envs[0][CORE_PARENT_EXE_ENV] == os.path.abspath(sys.executable)
         assert captured_envs[0][CORE_PARENT_MODE_ENV] == expected_mode
         assert captured_envs[0][CORE_PARENT_PID_ENV] == str(os.getpid())
         assert "--no-browser" in captured_argvs[0]
@@ -577,7 +577,7 @@ def test_resolve_parent_core_env_modes_and_override(
     monkeypatch.delattr(sys, "_MEIPASS", raising=False)
     env_mod = _resolve_parent_core_env()
     assert env_mod == {
-        CORE_PARENT_EXE_ENV: str(fake_exe.resolve()),
+        CORE_PARENT_EXE_ENV: os.path.abspath(str(fake_exe)),
         CORE_PARENT_MODE_ENV: "module",
         CORE_PARENT_PID_ENV: str(os.getpid()),
     }
@@ -586,7 +586,7 @@ def test_resolve_parent_core_env_modes_and_override(
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     env_frozen = _resolve_parent_core_env()
     assert env_frozen[CORE_PARENT_MODE_ENV] == "executable"
-    assert env_frozen[CORE_PARENT_EXE_ENV] == str(fake_exe.resolve())
+    assert env_frozen[CORE_PARENT_EXE_ENV] == os.path.abspath(str(fake_exe))
     assert env_frozen[CORE_PARENT_PID_ENV] == str(os.getpid())
 
     # 3. Frozen via _MEIPASS only -> executable mode
@@ -629,7 +629,32 @@ def test_resolve_parent_core_env_modes_and_override(
 
     assert len(captured) == 1
     assert captured[0][STUDIO_OWNER_ENV] == STUDIO_OWNER_VALUE
-    assert captured[0][CORE_PARENT_EXE_ENV] == str(fake_exe.resolve())
+    assert captured[0][CORE_PARENT_EXE_ENV] == os.path.abspath(str(fake_exe))
     assert captured[0][CORE_PARENT_MODE_ENV] == "executable"
     assert captured[0][CORE_PARENT_PID_ENV] == str(os.getpid())
+
+
+def test_resolve_parent_core_env_preserves_venv_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base_python = tmp_path / "system" / "python.exe"
+    base_python.parent.mkdir(parents=True)
+    base_python.write_text("system-python", encoding="utf-8")
+
+    venv_python = tmp_path / "venv" / "Scripts" / "python.exe"
+    venv_python.parent.mkdir(parents=True)
+    try:
+        venv_python.symlink_to(base_python)
+    except OSError:
+        pytest.skip("OS policy does not allow creating symlinks in this environment")
+
+    monkeypatch.setattr(sys, "executable", str(venv_python))
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    monkeypatch.delattr(sys, "_MEIPASS", raising=False)
+
+    env = _resolve_parent_core_env()
+    assert env[CORE_PARENT_EXE_ENV] == os.path.abspath(str(venv_python))
+    assert env[CORE_PARENT_EXE_ENV] != str(base_python.resolve())
+    assert env[CORE_PARENT_MODE_ENV] == "module"
+    assert env[CORE_PARENT_PID_ENV] == str(os.getpid())
 
