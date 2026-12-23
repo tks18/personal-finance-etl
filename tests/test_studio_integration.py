@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -29,9 +30,13 @@ from personal_finance_etl.contracts.studio import (
 )
 from personal_finance_etl.infrastructure.preferences.repository import PreferencesManager
 from personal_finance_etl.infrastructure.studio.process_service import (
+    CORE_PARENT_EXE_ENV,
+    CORE_PARENT_MODE_ENV,
+    CORE_PARENT_PID_ENV,
     STUDIO_OWNER_ENV,
     STUDIO_OWNER_VALUE,
     StudioProcessService,
+    _resolve_parent_core_env,
 )
 from personal_finance_etl.infrastructure.studio.resolver import (
     StudioCommand,
@@ -266,6 +271,14 @@ def test_process_service_launch_health_logs_stop_and_restart(tmp_path: Path) -> 
         assert snap.status == StudioStatus.STARTING
         assert captured_envs[0] is not None
         assert captured_envs[0][STUDIO_OWNER_ENV] == STUDIO_OWNER_VALUE
+        expected_mode = (
+            "executable"
+            if (getattr(sys, "frozen", False) or getattr(sys, "_MEIPASS", None))
+            else "module"
+        )
+        assert captured_envs[0][CORE_PARENT_EXE_ENV] == str(Path(sys.executable).resolve())
+        assert captured_envs[0][CORE_PARENT_MODE_ENV] == expected_mode
+        assert captured_envs[0][CORE_PARENT_PID_ENV] == str(os.getpid())
         assert "--no-browser" in captured_argvs[0]
         assert str(settings_a) in captured_argvs[0]
         assert str(rules_a) in captured_argvs[0]
@@ -549,4 +562,74 @@ def test_refresh_lock_preserves_lock_file_after_release(tmp_path: Path) -> None:
     with lk:
         assert lock_file.exists()
     assert lock_file.exists()
+
+
+def test_resolve_parent_core_env_modes_and_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_exe = tmp_path / "bin" / "PFETL.exe"
+    fake_exe.parent.mkdir(parents=True)
+    fake_exe.write_text("stub", encoding="utf-8")
+
+    # 1. Non-frozen -> module mode
+    monkeypatch.setattr(sys, "executable", str(fake_exe))
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    monkeypatch.delattr(sys, "_MEIPASS", raising=False)
+    env_mod = _resolve_parent_core_env()
+    assert env_mod == {
+        CORE_PARENT_EXE_ENV: str(fake_exe.resolve()),
+        CORE_PARENT_MODE_ENV: "module",
+        CORE_PARENT_PID_ENV: str(os.getpid()),
+    }
+
+    # 2. Frozen via sys.frozen -> executable mode
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    env_frozen = _resolve_parent_core_env()
+    assert env_frozen[CORE_PARENT_MODE_ENV] == "executable"
+    assert env_frozen[CORE_PARENT_EXE_ENV] == str(fake_exe.resolve())
+    assert env_frozen[CORE_PARENT_PID_ENV] == str(os.getpid())
+
+    # 3. Frozen via _MEIPASS only -> executable mode
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path / "meipass"), raising=False)
+    env_meipass = _resolve_parent_core_env()
+    assert env_meipass[CORE_PARENT_MODE_ENV] == "executable"
+
+    # 4. Stale inherited env vars are overwritten on start()
+    settings, rules = _write_profile(tmp_path, "parent_override")
+    svc = StudioProcessService(runtime_dir=tmp_path / "rt")
+    monkeypatch.setenv(CORE_PARENT_EXE_ENV, "C:/stale/old.exe")
+    monkeypatch.setenv(CORE_PARENT_MODE_ENV, "stale-mode")
+    monkeypatch.setenv(CORE_PARENT_PID_ENV, "1")
+    captured: list[dict[str, str]] = []
+
+    def _capture_popen(_argv: list[str], **kwargs: Any) -> _FakeProcess:
+        captured.append(kwargs["env"])
+        return _FakeProcess(pid=999_999_998)
+
+    with (
+        patch(
+            "personal_finance_etl.infrastructure.studio.process_service.resolve_studio_executable",
+            return_value=StudioCommand(argv_prefix=["pfetl-studio-server"], source="test"),
+        ),
+        patch(
+            "personal_finance_etl.infrastructure.studio.process_service.subprocess.Popen",
+            side_effect=_capture_popen,
+        ),
+    ):
+        svc.start(
+            StudioLaunchRequest(
+                settings_path=str(settings),
+                rules_path=str(rules),
+                open_browser_on_ready=False,
+                startup_timeout_seconds=1.0,
+            )
+        )
+        svc.stop()
+
+    assert len(captured) == 1
+    assert captured[0][STUDIO_OWNER_ENV] == STUDIO_OWNER_VALUE
+    assert captured[0][CORE_PARENT_EXE_ENV] == str(fake_exe.resolve())
+    assert captured[0][CORE_PARENT_MODE_ENV] == "executable"
+    assert captured[0][CORE_PARENT_PID_ENV] == str(os.getpid())
 
