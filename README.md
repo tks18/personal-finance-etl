@@ -574,6 +574,22 @@ or explicitly:
 pfetl --gui
 ```
 
+Launch with an exact Settings and FinancialRules pair (no recents fallback):
+
+```bash
+pfetl gui \
+  --config /absolute/path/to/Settings.toml \
+  --rules /absolute/path/to/FinancialRules.toml
+```
+
+All commands also work via Python module dispatch:
+
+```bash
+python -m personal_finance_etl --version
+python -m personal_finance_etl run --config Settings.toml --rules FinancialRules.toml --cron
+python -m personal_finance_etl gui --config Settings.toml --rules FinancialRules.toml
+```
+
 ## Run pipeline
 
 ```bash
@@ -707,7 +723,13 @@ Core's desktop application can also supervise Analytics Studio:
 - open;
 - poll health;
 - capture logs;
-- notify Studio when the active profile changes.
+- notify Studio when the active profile changes;
+- pass `PFETL_STUDIO_OWNER=core-v1` in the managed child process environment;
+- protect active Studio refreshes via the non-destructive `<runtime_file>.refresh.lock` interlock, refusing Stop/Restart/Close and competing Core writes/saves while a refresh is in progress.
+
+For standalone packaging, `main.spec` builds a single console-enabled `PFETL.exe` with bundled package metadata so version checks, piped CLI runs, and GUI launches share one executable.
+
+In unattended `--cron` mode, both `--config` and `--rules` must point to readable, non-empty, valid TOML files (with no `.tmp` mid-save marker); Core exits `0` only on reported completion and nonzero on validation failure, abort, or run failure.
 
 So the ecosystem feels integrated without collapsing into one giant package.
 
