@@ -9,10 +9,8 @@
 </p>
 
 <p align="center">
-  A local-first personal financial systems engine for ingestion, reconciliation,
-  investment accounting, tax evidence, wealth analytics, FIRE simulation,
-  operational lineage and downstream analytics — with a desktop operator, an unattended CLI,
-  and a connected analytics cockpit.
+  Local-first financial data engineering, investment accounting, tax evidence and wealth analytics.<br>
+  A desktop operator, a scriptable CLI and a connected analytics cockpit — all powered by one engine.
 </p>
 
 <p align="center">
@@ -32,111 +30,121 @@
 
 ---
 
-# Wait, this is still called an ETL? 😭
+## Wait, this is still called an ETL? 😭
 
-Technically, yes.
+Technically, yes. Emotionally, that ship sailed a while ago.
 
-Emotionally, that ship sailed a while ago.
+PFETL started with a very normal problem: **financial files everywhere, financial clarity nowhere.**
 
-PFETL started with a very normal problem:
+One consolidation script later, there was a reconciled warehouse. Then investment accounting, tax evidence, a Control Plane, FIRE simulations, a desktop app and an analytics studio happened.
 
-> “I have financial files everywhere. Can I consolidate them properly?”
+The scope evolved. The mission didn't.
 
-Then the consolidation script learned a few things.
+**PFETL Core** turns scattered personal financial evidence into a reproducible, reconciled and queryable financial system. Put your statements in place, refresh the pipeline and get back to understanding your money.
 
-Then a few more.
-
-Then apparently it decided it needed:
-
-- incremental ingestion;
-- retained source evidence;
-- Bronze / Silver / Gold modelling;
-- FIFO lot accounting;
-- XIRR;
-- benchmarks;
-- FX attribution;
-- tax-event engineering;
-- ledger-vs-quant reconciliation;
-- household cash-flow modelling;
-- net-worth attribution;
-- FIRE simulation;
-- Monte Carlo;
-- a durable Control Plane;
-- forensic telemetry;
-- backup/restore;
-- a desktop operator console;
-- a separate analytics application;
-- and eventually, bidirectional desktop integration with that application.
-
-So here we are. 😂
-
-**PFETL Core** is the financial-truth engine of the PFETL ecosystem.
-
-It turns messy personal-finance evidence into a reproducible, reconciled, queryable local financial system.
-
-The payoff is delightfully unexciting: put the new statements in place, refresh the pipeline, and get back to understanding your finances. You can start from Core or from [Analytics Studio](https://github.com/tks18/pfetl-analytics-studio). Same engine, same rules, same financial evidence.
-
-**Built to run your financial life, not become another thing you have to maintain daily.**
-
----
-
-# The one-sentence architecture
-
-```text
-Financial evidence
-        ↓
-File identity + retained source payloads
-        ↓
-Bronze
-        ↓
-Silver
-        ↓
-Financial / tax / investment / wealth engines
-        ↓
-Gold marts
-        ↓
-Analytics Studio / SQL / BI / reports
-```
-
-All locally.
-
-No mandatory cloud backend.
-
-No third-party finance database deciding what your own money means.
-
----
-
-# What Core actually owns
-
-PFETL Core is intentionally the place where **financial truth is calculated**.
-
-It owns:
-
-- ingestion;
-- source identity;
-- reconciliation;
-- financial rules;
-- investment accounting;
-- performance calculations;
-- tax evidence;
-- wealth calculations;
-- FIRE simulation;
-- warehouse construction;
-- lineage;
-- operational execution;
-- recovery;
-- reproducibility.
-
-It does **not** try to be the final visualization product.
-
-That job belongs to
-[PFETL Analytics Studio](https://github.com/tks18/pfetl-analytics-studio).
+It is the financial-truth engine of the [PFETL ecosystem](https://github.com/tks18/pfetl-analytics-studio), not another dashboard trying to reinvent the numbers.
 
 > **Core computes the truth. Studio helps you understand it.**
 
+[Get started](#get-started) · [Daily workflow](#daily-workflow) · [Financial engines](#financial-engines) · [CLI](#cli) · [Studio integration](#analytics-studio-integration) · [Architecture](#architecture) · [Maintenance](#maintenance-mode)
+
+## Get started
+
+### Windows — the native application experience
+
+**Recommended:** grab the Windows x64 installer from [GitHub Releases](https://github.com/tks18/personal-finance-etl/releases/latest).
+
+| Distribution                                           | Best for                                                                                       |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `PFETL-Core-<version>-windows-x64-setup.exe`           | Everyday Windows use — install once, Start Menu entry, optional desktop shortcut and user PATH |
+| `PFETL-Core-<version>-windows-x64-portable.zip`        | Portable or isolated use — extract the entire folder                                           |
+| [PyPI](https://pypi.org/project/personal-finance-etl/) | Python environments, automation and scripted workflows                                         |
+
+The installer is per-user, so it does not require administrator privileges. The **Add to user PATH** task is selected by default and can be opted out. The frozen Windows distributions do not require a separate Python installation.
+
+1. Download the installer for your version. Compare its SHA-256 digest against the accompanying `.sha256` file (PowerShell: `Get-FileHash -Algorithm SHA256 ".\PFETL-Core-<version>-windows-x64-setup.exe"`, replacing the version placeholder with your actual filename).
+2. Install into the default local application directory or another suitable local directory. Keep the financial workspace and application binaries separate.
+3. Launch **PFETL Core** from the Start Menu to open the desktop operator — no terminal window needed.
+4. For CLI access, open a **new** PowerShell or CMD session after installation:
+
+```powershell
+where.exe pfetl
+pfetl --version
+pfetl --help
+```
+
+If more than one installation exists, `Get-Command pfetl -All` in PowerShell shows what the shell can resolve. Choose your intended installed or Python-environment executable explicitly when necessary.
+
+The default layout is:
+
+```text
+%LOCALAPPDATA%\Programs\PFETL\Core\
+└── bin\
+    ├── PFETL.exe              # console CLI, also supports gui
+    ├── PFETL Desktop.exe      # windowed desktop launcher
+    └── _internal\             # shared Python/native runtime and resources
+```
+
+**Two entry points. One engine. One shared runtime.**
+
+Core uses PyInstaller OneDir: the dependencies are installed or extracted once, rather than unpacked into a temporary directory on every command. Lightweight version/help commands also avoid eagerly importing the financial engine or GUI.
+
+The result is less startup friction for both ordinary CLI use and Studio integration. Actual pipeline, database, and GUI workloads still take the time their work requires.
+
+For portable use, extract the whole archive and run either launcher from the extracted folder. Do not move a single EXE away from its `_internal` directory. Portable packages do not register PATH automatically; invoke the console EXE with its full path or configure your own PATH.
+
+**Upgrades:** allow any active refresh to finish and close Core and Studio before replacing or uninstalling a distribution. Use the new installer, or extract a complete new portable folder. Keep your configuration, statements, warehouse, snapshots and evidence in your configured financial workspace — not in the installed `bin` folder. You can store data in a synced folder while keeping binaries on a local SSD.
+
+### Python / PyPI
+
+Requires Python **3.13+**.
+
+```bash
+pip install personal-finance-etl
+pfetl --version
+pfetl
+```
+
+Use an isolated Python environment if you prefer. The terminal, module and desktop interfaces use the same underlying engine.
+
+### Development checkout
+
+```bash
+git clone https://github.com/tks18/personal-finance-etl.git
+cd personal-finance-etl
+uv sync
+uv run pfetl
+```
+
+## Daily workflow
+
+The actual goal is not a complicated installation or a new architecture every month. It's a workflow you can come back to and trust.
+
+1. **Set up once.** Open the Core desktop operator to create or select Settings and FinancialRules TOMLs. Configure sources, database paths and the financial policy appropriate to your evidence.
+2. **Add evidence.** Put new statements and other inputs into their configured locations.
+3. **Refresh.** Run the pipeline from Core, through its CLI, or from a compatible [Analytics Studio](https://github.com/tks18/pfetl-analytics-studio) installation.
+4. **Understand.** Explore household cash flows, portfolio performance, net worth, tax evidence, FIRE projections and run history in Studio or your own SQL/BI tools.
+5. **Repeat.** Use status, diagnostics, logs and snapshots when needed. Keep the system boring.
+
+Install Studio separately when you want the visual cockpit; Core remains independently usable. The two applications share a financial contract, not a merged codebase.
+
+For configuration changes, return to the Core desktop. For most ordinary refreshes and exploration, Studio can delegate execution back to Core.
+
+## What Core actually owns
+
+| System                   | Responsibility                                                           |
+| ------------------------ | ------------------------------------------------------------------------ |
+| Data engineering         | File identity, ingestion, incremental processing, Bronze / Silver / Gold |
+| Financial engineering    | Cash flow, holdings, liabilities, reconciliation, tax evidence           |
+| Quantitative engineering | FIFO, performance, benchmarks, FX, FIRE simulation                       |
+| Operations               | Control Plane, telemetry, locks, diagnostics, snapshot and recovery      |
+| Interfaces               | Desktop operator, unattended CLI, local Studio integration               |
+
+Source evidence in. Validated and reconciled datasets out. No mandatory cloud backend or third-party financial database.
+
 ---
 
-# The ecosystem
+## The ecosystem
 
 ```mermaid
 flowchart LR
@@ -159,7 +167,7 @@ flowchart LR
     end
 
     subgraph CONSUMERS["Consumers"]
-        DESKTOP["PFETL Desktop Operator"]
+        DESKTOP["Core Desktop Operator"]
         CLI["PFETL CLI"]
         STUDIO["Analytics Studio"]
         SQL["DuckDB / BI / SQL"]
@@ -193,11 +201,11 @@ flowchart LR
 
 ---
 
-# Five systems wearing one trench coat
+## Financial engines
 
-PFETL Core makes more sense when you stop thinking of it as “an ETL” and look at the systems inside it.
+Five systems wearing one trench coat. The name may say ETL, but the work goes a little deeper.
 
-## 1. Data engineering engine 🏗️
+### 1. Data engineering engine 🏗️
 
 Files are not simply concatenated.
 
@@ -223,7 +231,7 @@ That gives PFETL something spreadsheets tend to struggle with:
 
 ---
 
-## 2. Financial engineering engine 💸
+### 2. Financial engineering engine 💸
 
 The domain layer converts normalized records into actual financial concepts.
 
@@ -257,7 +265,7 @@ The goal is a coherent financial state.
 
 ---
 
-## 3. Investment & quant engine 📈
+### 3. Investment & quant engine 📈
 
 Core handles investments from transaction evidence to portfolio-level analytics.
 
@@ -283,7 +291,7 @@ The Gold layer publishes investment views at multiple grains so downstream consu
 
 ---
 
-## 4. Tax evidence engine 🧾
+### 4. Tax evidence engine 🧾
 
 Tax in PFETL is evidence-first.
 
@@ -309,7 +317,7 @@ Because tax confidence should come from reconciliation, not vibes.
 
 ---
 
-## 5. FIRE simulation engine 🔥
+### 5. FIRE simulation engine 🔥
 
 PFETL does not reduce FIRE to:
 
@@ -342,7 +350,7 @@ instead of staring at two numbers from different months and questioning reality.
 
 ---
 
-## Financial Domain Methodology & Limitations
+### Financial Domain Methodology & Limitations
 
 Core computes indicative analytical metrics under explicit, documented boundaries (not statutory tax filing advice):
 
@@ -356,35 +364,35 @@ Core computes indicative analytical metrics under explicit, documented boundarie
 
 ---
 
-# Bronze → Silver → Gold
+## Bronze → Silver → Gold
 
 PFETL uses an explicit analytical warehouse model.
 
-## Bronze
+### Bronze
 
 Source-oriented ingestion.
 
 The purpose of Bronze is preservation and reproducibility, not presentation.
 
-## Silver
+### Silver
 
 Normalized analytical truth.
 
 Silver turns provider/file-specific structures into stable finance-oriented datasets.
 
-## Gold
+### Gold
 
 Consumer-ready analytical marts.
 
 Core currently defines **22 Gold tables**, spanning:
 
-### Tax
+#### Tax
 
 - `tax_financial_year_summary`
 - `tax_income_breakdown`
 - `tax_reconciliation`
 
-### Wealth & household
+#### Wealth & household
 
 - `wealth_asset_breakdown`
 - `core_monthly_fact`
@@ -395,7 +403,7 @@ Core currently defines **22 Gold tables**, spanning:
 - `cashflow_efficiency_analytics`
 - `cashflow_activity_summary`
 
-### Investments
+#### Investments
 
 - `investment_portfolio_summary`
 - `investment_by_isin`
@@ -413,7 +421,7 @@ These marts form the primary contract consumed by Analytics Studio.
 
 ---
 
-# The Control Plane is where the boring magic lives ⚙️
+## The Control Plane is where the boring magic lives ⚙️
 
 DuckDB stores analytical truth.
 
@@ -452,7 +460,7 @@ That is the difference between **data** and **operationally defensible data**.
 
 ---
 
-# Reconciliation is not an afterthought
+## Reconciliation is not an afterthought
 
 PFETL assumes disagreement is possible.
 
@@ -472,7 +480,7 @@ The goal is to make them inspectable.
 
 ---
 
-# Market data, benchmarks & FX 🌍
+## Market data, benchmarks & FX 🌍
 
 External market/provider infrastructure supports:
 
@@ -500,11 +508,11 @@ Benchmark histories retain their own benchmark IDs even when multiple identities
 
 ---
 
-# Settings & FinancialRules
+## Settings & FinancialRules
 
 PFETL deliberately separates **where the system runs** from **what financial policy means**.
 
-## Settings
+### Settings
 
 Strongly typed runtime/data configuration.
 
@@ -515,7 +523,7 @@ Examples include:
 - provider/runtime settings;
 - operational configuration.
 
-## FinancialRules
+### FinancialRules
 
 Finance-domain policy.
 
@@ -533,15 +541,9 @@ Both Settings and FinancialRules snapshots are retained in the Control Plane for
 
 ---
 
-# Desktop operator console 🖥️
+## Desktop operator console 🖥️
 
-Running:
-
-```bash
-pfetl
-```
-
-opens the CustomTkinter desktop operator.
+Launch the windowed Windows shortcut, or run `pfetl` from a terminal. Both open the same CustomTkinter desktop operator.
 
 It is an operations console, not the analytics dashboard.
 
@@ -567,15 +569,11 @@ The desktop is also the configuration authority when Studio is your everyday coc
 
 ---
 
-# CLI
+## CLI
 
-The canonical executable is:
+The canonical command is `pfetl` (the console-enabled `PFETL.exe` in the installed Windows distribution). Use it from any working directory when the appropriate installation or Python environment is on PATH.
 
-```bash
-pfetl
-```
-
-## Launch desktop operator
+### Launch desktop operator
 
 ```bash
 pfetl
@@ -587,12 +585,10 @@ or explicitly:
 pfetl --gui
 ```
 
-Launch with an exact Settings and FinancialRules pair (no recents fallback):
+Launch with an exact Settings and FinancialRules pair (no recents fallback). Use absolute paths; quote paths containing spaces. For example, in Windows PowerShell:
 
-```bash
-pfetl gui \
-  --config /absolute/path/to/Settings.toml \
-  --rules /absolute/path/to/FinancialRules.toml
+```powershell
+pfetl gui --config "D:\Finance\Settings.toml" --rules "D:\Finance\FinancialRules.toml"
 ```
 
 All commands also work via Python module dispatch:
@@ -603,7 +599,7 @@ python -m personal_finance_etl run --config Settings.toml --rules FinancialRules
 python -m personal_finance_etl gui --config Settings.toml --rules FinancialRules.toml
 ```
 
-## Run pipeline
+### Run pipeline
 
 ```bash
 pfetl run --config Settings.toml --rules FinancialRules.toml
@@ -612,54 +608,46 @@ pfetl run --config Settings.toml --rules FinancialRules.toml
 Run without confirmation:
 
 ```bash
-pfetl run \
-  --config Settings.toml \
-  --rules FinancialRules.toml \
-  --auto
+pfetl run --config Settings.toml --rules FinancialRules.toml --auto
 ```
 
 Scheduled/unattended execution:
 
 ```bash
-pfetl run \
-  --config Settings.toml \
-  --rules FinancialRules.toml \
-  --cron
+pfetl run --config Settings.toml --rules FinancialRules.toml --cron
 ```
 
-## Inspect system status
+### Inspect system status
 
 ```bash
 pfetl status --config Settings.toml
 ```
 
-## Run diagnostics
+### Run diagnostics
 
 ```bash
-pfetl doctor \
-  --config Settings.toml \
-  --rules FinancialRules.toml
+pfetl doctor --config Settings.toml --rules FinancialRules.toml
 ```
 
-## Inspect system metadata
+### Inspect system metadata
 
 ```bash
 pfetl info --config Settings.toml
 ```
 
-## Snapshot
+### Snapshot
 
 ```bash
 pfetl snapshot --config Settings.toml
 ```
 
-## Restore
+### Restore
 
 ```bash
 pfetl restore path/to/backup.zip --config Settings.toml
 ```
 
-## Version
+### Version
 
 ```bash
 pfetl --version
@@ -667,7 +655,7 @@ pfetl --version
 
 ---
 
-# Snapshot & restore 🛟
+## Snapshot & restore 🛟
 
 A financial system without recovery is just confidence with good branding.
 
@@ -683,7 +671,7 @@ Recovery logic lives in dedicated application/infrastructure modules rather than
 
 ---
 
-# Forensic observability 🔎
+## Forensic observability 🔎
 
 PFETL emits structured JSONL operational telemetry.
 
@@ -712,7 +700,7 @@ The goal is:
 
 ---
 
-# Analytics Studio integration 📊
+## Analytics Studio integration
 
 **Two applications. One financial system.**
 
@@ -725,15 +713,15 @@ Core and [PFETL Analytics Studio](https://github.com/tks18/pfetl-analytics-studi
 | Launch and supervise the Studio server            | Open the Core desktop for configuration                                |
 | Switch to financial exploration in Studio         | Review Core Doctor, Status and System Info without leaving the cockpit |
 
-## Core → Studio
+### Core → Studio
 
 The desktop operator can resolve and remember Studio installations, launch, stop or restart the local server, open the browser, poll readiness, capture logs, and track when the configured profile requires a restart.
 
 Core passes the exact active profile pair to its managed Studio instance, together with the owner marker `PFETL_STUDIO_OWNER=core-v1` and parent executable, launch mode and PID hints. Studio can validate and pin the launching Core installation rather than asking you to select another one. On Windows it can also attempt to switch focus back to the existing Core desktop.
 
-The parent-executable handoff retains the invocation path for Python virtual environments, including symlinked interpreters.
+The parent-executable handoff distinguishes the **command endpoint** from the **live desktop process PID**. When Core is running from `PFETL Desktop.exe`, Studio receives the same bundle's console `PFETL.exe` for version checks and delegated commands while using the actual desktop PID to focus the window. Source and Python virtual-environment invocations retain their interpreter paths, including symlinked environments.
 
-## Studio → Core
+### Studio → Core
 
 For day-to-day refreshes, run Core directly from Studio. Behind the button is the same CLI you can run manually:
 
@@ -751,23 +739,15 @@ pfetl gui --config Settings.toml --rules FinancialRules.toml
 
 The Pipeline Control & Diagnostics console also exposes Core's existing `doctor`, `status` and `info` commands. No new remote execution API, duplicate engine or embedded financial logic.
 
-## One Windows distributable, multiple entry points
+### Fast, local interoperability
 
-For standalone Windows packaging, `main.spec` builds a OneDir dual-launcher bundle under `dist/windows/PFETL/`:
+The dual-launcher distribution keeps terminal output reliable and desktop launches quiet. Core discovers available Studio installations through supported explicit, bundled, installed, PATH and development/Python routes. Recognized dual-launcher Studio bundles use the companion console executable to run the server, while legacy supported launch targets remain usable.
 
-- `PFETL.exe` (`console=True`): canonical PATH, CLI, probe, diagnostics, and pipeline endpoint.
-- `PFETL Desktop.exe` (`console=False`): windowed desktop shortcut target with no terminal flash.
-- `_internal/`: shared PyInstaller runtime payload (do not copy either executable alone out of this directory).
+Core owns its managed Studio server lifecycle. The normal stop, restart and exit paths respect the active refresh interlock. Windows process creation suppresses a separate console for managed launches, and the owned-process cleanup mechanism helps prevent leftover Studio server processes on host exit. Always finish the active refresh before closing an application.
 
-Use `uv run poe build:windows` to build and verify the OneDir bundle, compile the per-user Inno Setup installer (`PFETL-Core-<version>-windows-x64-setup.exe`), and package the portable ZIP (`PFETL-Core-<version>-windows-x64-portable.zip`) with SHA-256 checksums under `dist/windows/release/`.
+No always-on service, remote execution platform or second financial engine is needed for this workflow.
 
-The installer adds `%LOCALAPPDATA%\Programs\PFETL\Core\bin` to your user `PATH` by default (opt-out available) without touching unrelated entries or your financial data/config folders. After installing, reopen your terminal and verify with `where.exe pfetl` or `Get-Command pfetl -All`.
-
-When PFETL Core closes, it stops any managed Analytics Studio child process (while still refusing normal close if a Studio-initiated Core refresh holds `.refresh.lock`) and uses a Windows Job Object (`KILL_ON_JOB_CLOSE`) to prevent orphaned background Studio processes on crashes or forced closes. Studio uses hidden-console process creation on Windows for its delegated launches; the native Core desktop remains a separate configuration window.
-
-Installed `pfetl` and `python -m personal_finance_etl` entry points share the same command contract.
-
-## Local operating contract
+### Local operating contract
 
 - Studio reads DuckDB, Control Plane SQLite, Settings, FinancialRules, forensic logs and pipeline lock state. It does not write the financial stores or edit profile TOMLs directly.
 - Core owns all delegated financial writes and the existing `pipeline.lock`.
@@ -782,9 +762,9 @@ So the ecosystem feels integrated without collapsing into one giant package.
 
 ---
 
-# A tiny public API on top of a very non-tiny system
+## A tiny public API on top of a very non-tiny system
 
-The top-level package intentionally exposes a small surface:
+The top-level package intentionally exposes a small, lazily loaded public surface:
 
 ```python
 from personal_finance_etl import (
@@ -810,7 +790,7 @@ Consumers should not need to wire infrastructure internals manually.
 
 ---
 
-# Architecture
+## Architecture
 
 ```text
 src/personal_finance_etl/
@@ -876,25 +856,25 @@ That is the point.
 
 ---
 
-# Stack
+## Stack
 
-| Responsibility          | Technology                              |
-| ----------------------- | --------------------------------------- |
-| Analytical compute      | Polars                                  |
-| Warehouse               | DuckDB                                  |
-| Control Plane           | SQLite                                  |
-| Arrow interchange       | PyArrow                                 |
-| Spreadsheet ingestion   | fastexcel / openpyxl                    |
-| Financial models        | Pydantic                                |
-| TOML editing            | tomlkit                                 |
-| Portfolio returns       | pyxirr                                  |
-| FIRE acceleration       | Numba                                   |
-| Market / benchmark / FX | yfinance                                |
-| Desktop UI              | CustomTkinter                           |
-| CLI                     | Rich + argparse                         |
-| Locking                 | filelock                                |
-| Packaging               | Hatchling / PyInstaller                 |
-| Quality                 | Ruff / Mypy / Pyright / Pylint / Pytest |
+| Responsibility          | Technology                                  |
+| ----------------------- | ------------------------------------------- |
+| Analytical compute      | Polars                                      |
+| Warehouse               | DuckDB                                      |
+| Control Plane           | SQLite                                      |
+| Arrow interchange       | PyArrow                                     |
+| Spreadsheet ingestion   | fastexcel / openpyxl                        |
+| Financial models        | Pydantic                                    |
+| TOML editing            | tomlkit                                     |
+| Portfolio returns       | pyxirr                                      |
+| FIRE acceleration       | Numba                                       |
+| Market / benchmark / FX | yfinance                                    |
+| Desktop UI              | CustomTkinter                               |
+| CLI                     | Rich + argparse                             |
+| Locking                 | filelock                                    |
+| Packaging               | Hatchling / PyInstaller OneDir / Inno Setup |
+| Quality                 | Ruff / Mypy / Pyright / Pylint / Pytest     |
 
 Python requirement:
 
@@ -902,34 +882,30 @@ Python requirement:
 Python 3.13+
 ```
 
----
+### Build Windows distributions
 
-# Installation
+On a Windows development machine, install the project dependencies and Inno Setup. The packaging helper discovers the compiler, or you can set `ISCC_PATH` to the compiler executable.
 
-## PyPI
-
-```bash
-pip install personal-finance-etl
-```
-
-Then:
-
-```bash
-pfetl
-```
-
-## Development checkout
-
-```bash
-git clone https://github.com/tks18/personal-finance-etl.git
-cd personal-finance-etl
+```powershell
 uv sync
-uv run pfetl
+uv run poe build:windows
 ```
+
+This builds the OneDir payload, validates both launcher subsystems and the console version, then compiles the installer and ZIP with SHA-256 checksums. The Windows bundle lives in `dist/windows/PFETL/` and the release assets in `dist/windows/release/`.
+
+For individual steps:
+
+| Task                         | Output                         |
+| ---------------------------- | ------------------------------ |
+| `uv run poe build`           | Shared OneDir bundle           |
+| `uv run poe build:installer` | Installer from verified bundle |
+| `uv run poe build:portable`  | ZIP from verified bundle       |
+
+The Windows distribution and PyPI wheel/sdist remain independent release formats. No financial data, machine-specific configuration or workspace artifacts belong inside the application distribution.
 
 ---
 
-# Quality gates
+## Quality gates
 
 This project has no interest in “works on my machine” as a release strategy. 😌
 
@@ -964,7 +940,7 @@ The repository also ships Git hooks and release tooling around the same quality 
 
 ---
 
-# Testing philosophy
+## Testing philosophy
 
 The test suite focuses heavily on financial and operational truth rather than UI screenshot volume.
 
@@ -979,7 +955,10 @@ Major test areas include:
 - system / logs;
 - Analytics Studio integration;
 - Settings editor;
-- FinancialRules editor.
+- FinancialRules editor;
+- lightweight startup imports, dual-launcher resolution, PE subsystem checks and parent-host handoff.
+
+Windows installer lifecycle, shortcuts, PATH ownership, native GUI behavior and cross-process integration also need native Windows smoke tests. Source-level tests and PyPI CI alone do not establish those results.
 
 That balance is intentional.
 
@@ -987,7 +966,7 @@ A personal-finance engine is only useful if its calculations remain boringly rep
 
 ---
 
-# What PFETL is not
+## What PFETL is not
 
 PFETL Core is **not**:
 
@@ -1005,9 +984,31 @@ Specific inputs, explicit rules, reproducible outputs.
 
 ---
 
-# Project status: maintenance mode 🔒
+## Why keep it local?
 
-Core has reached its feature-complete baseline, including bidirectional Studio integration and the benchmark identity hardening in the 13.1 series. The roadmap now is **long-term maintenance**.
+Financial data is unusually personal.
+
+There is no architectural law saying your entire financial history has to be uploaded to somebody else's infrastructure merely because you want analytics.
+
+PFETL's default answer is simpler:
+
+```text
+your files
+your rules
+your machine
+your database
+your evidence
+```
+
+External providers are used where market/benchmark/FX data is actually needed.
+
+The financial system itself remains yours.
+
+---
+
+## Maintenance mode
+
+Core has reached its feature-complete baseline: bidirectional Studio integration, benchmark identity hardening, responsive CLI startup and a proper Windows installation experience. The roadmap is now **long-term maintenance**.
 
 That does not mean dead.
 
@@ -1035,21 +1036,23 @@ Changes are **not** automatically justified because:
 
 Stability is allowed to be the feature.
 
-The goal is boring reliability: a clean run, reconciled outputs, a verified publication, and another month of useful financial history.
+Success is a clean run, reconciled outputs, a verified publication, and another month of useful financial history. The best measure of the product is how well it quietly serves its purpose — not how often the code changes.
 
 **The next roadmap is real-world use, not another architecture programme.**
 
+Install once. Refresh when needed. Reconcile, understand, repeat. Let the system simplify your financial life — not become another full-time job.
+
 ---
 
-# The PFETL family
+## The PFETL family
 
-## PFETL Core
+### PFETL Core
 
 **This repository**
 
 Financial truth, ingestion, reconciliation, tax, quant, wealth, FIRE, lineage and operations.
 
-## PFETL Analytics Studio
+### PFETL Analytics Studio
 
 [GitHub](https://github.com/tks18/pfetl-analytics-studio)
 
@@ -1061,62 +1064,7 @@ The contract is simple:
 
 ---
 
-# Why keep it local?
-
-Financial data is unusually personal.
-
-There is no architectural law saying your entire financial history has to be uploaded to somebody else's infrastructure merely because you want analytics.
-
-PFETL's default answer is simpler:
-
-```text
-your files
-your rules
-your machine
-your database
-your evidence
-```
-
-External providers are used where market/benchmark/FX data is actually needed.
-
-The financial system itself remains yours.
-
----
-
-# Origin story
-
-This started as a consolidation script.
-
-That was adorable. 😂
-
-The current system now spans:
-
-```text
-file ingestion
-→ data engineering
-→ accounting evidence
-→ investment accounting
-→ tax engineering
-→ quant analytics
-→ multicurrency
-→ wealth analytics
-→ FIRE simulation
-→ lineage
-→ recovery
-→ operations
-→ downstream analytics
-→ bidirectional local integration
-```
-
-The name stayed.
-
-The scope... evolved.
-
-Now the product gets to do what it was built for: make personal finance easier to understand, run and maintain.
-
----
-
-# Author
+## Author
 
 Built by **[shan.tk (Sudharshan TK)](https://github.com/tks18)**.
 
@@ -1126,7 +1074,7 @@ Companion project:
 
 ---
 
-# License
+## License
 
 Licensed under the **GNU General Public License v3.0 or later (GPL-3.0-or-later)**.
 
