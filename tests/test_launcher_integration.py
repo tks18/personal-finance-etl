@@ -68,7 +68,7 @@ def test_launcher_gui_requires_both_or_neither_without_initializing_tk(
 ) -> None:
     cfg, _ = _write_toml_pair(tmp_path)
     monkeypatch.setattr(sys, "argv", ["pfetl", "gui", "--config", str(cfg)])
-    with patch("personal_finance_etl.presentation.launcher.DesktopApp") as mock_desktop:
+    with patch("personal_finance_etl.presentation.desktop.app.DesktopApp") as mock_desktop:
         with pytest.raises(SystemExit) as exc:
             main()
     assert exc.value.code == 2
@@ -84,7 +84,7 @@ def test_launcher_gui_rejects_missing_file_without_initializing_tk(
     monkeypatch.setattr(
         sys, "argv", ["pfetl", "gui", "--config", str(cfg), "--rules", str(missing_rules)]
     )
-    with patch("personal_finance_etl.presentation.launcher.DesktopApp") as mock_desktop:
+    with patch("personal_finance_etl.presentation.desktop.app.DesktopApp") as mock_desktop:
         with pytest.raises(SystemExit) as exc:
             main()
     assert exc.value.code == 1
@@ -102,7 +102,7 @@ def test_launcher_gui_accepts_unicode_and_spaces_paths(
     )
     mock_app = MagicMock()
     with patch(
-        "personal_finance_etl.presentation.launcher.DesktopApp", return_value=mock_app
+        "personal_finance_etl.presentation.desktop.app.DesktopApp", return_value=mock_app
     ) as mock_desktop:
         main()
     mock_desktop.assert_called_once_with(
@@ -124,7 +124,7 @@ def test_launcher_gui_allows_syntactically_invalid_readable_toml_for_editor(
     )
     mock_app = MagicMock()
     with patch(
-        "personal_finance_etl.presentation.launcher.DesktopApp", return_value=mock_app
+        "personal_finance_etl.presentation.desktop.app.DesktopApp", return_value=mock_app
     ) as mock_desktop:
         main()
     mock_desktop.assert_called_once()
