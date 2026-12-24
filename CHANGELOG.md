@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [13.1.5](https://github.com/tks18/personal-finance-etl/compare/13.1.4...13.1.5) (2026-12-24)
+
+
+### Bug Fixes 🛠
+
+* **installer:** preserve exact PATH type, tokens, and upgrade safety ([89c096c](https://github.com/tks18/personal-finance-etl/commit/89c096ce47507806ad3d36aace7738d0c0d3aae1))
+* **studio:** release job object handle on all terminal process paths ([d520d84](https://github.com/tks18/personal-finance-etl/commit/d520d84c0b266ac6896f25697533bbecb0b90daa))
+
+
+### Tests 🧪
+
+* **packaging:** cover job handle cleanup and installer safety guards ([60b4c8d](https://github.com/tks18/personal-finance-etl/commit/60b4c8d5e1551fd20e42c20c61e53ab6da54afec))
+
+
+### Docs 📃
+
+* **readme:** update LTS release documentation ([2fa65fd](https://github.com/tks18/personal-finance-etl/commit/2fa65fdb7b07748a8d25063bfc714656301e007a))
+
 ### [13.1.4](https://github.com/tks18/personal-finance-etl/compare/13.1.3...13.1.4) (2026-12-24)
 
 
