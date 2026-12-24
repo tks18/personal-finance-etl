@@ -304,6 +304,12 @@ class StudioProcessService(StudioProcessController):  # pylint: disable=too-many
             last_exit_code=self._last_exit_code,
         )
 
+    def _release_job_handle_locked(self) -> None:
+        """Close and clear the tracked Windows Job Object handle while holding `self._lock`."""
+        handle = self._job_handle
+        self._job_handle = None
+        _close_win32_handle(handle)
+
     def _check_unexpected_exit_locked(self) -> None:
         """Transition READY -> FAILED if the owned child process exited unexpectedly."""
         if self._process is None:
@@ -321,6 +327,7 @@ class StudioProcessService(StudioProcessController):  # pylint: disable=too-many
             )
             self._cleanup_runtime_file()
             self._process = None
+            self._release_job_handle_locked()
 
     def get_state(self) -> StudioStateSnapshot:
         """Return the current Studio process state snapshot."""
@@ -556,6 +563,7 @@ class StudioProcessService(StudioProcessController):  # pylint: disable=too-many
                         f"Analytics Studio exited during startup with code {exit_code}.{detail}"
                     )
                     self._process = None
+                    self._release_job_handle_locked()
                     self._cleanup_runtime_file()
                 return
 
@@ -597,6 +605,7 @@ class StudioProcessService(StudioProcessController):  # pylint: disable=too-many
                 f"Analytics Studio failed to become ready within {timeout_seconds:.0f}s.{detail}"
             )
             self._process = None
+            self._release_job_handle_locked()
             self._cleanup_runtime_file()
 
     def _terminate_process(
@@ -661,6 +670,7 @@ class StudioProcessService(StudioProcessController):  # pylint: disable=too-many
         self._check_unexpected_exit_locked()
         if self._process is not None:
             return None
+        self._release_job_handle_locked()
         self._status = StudioStatus.STOPPED
         self._runtime = None
         self._restart_required = False
