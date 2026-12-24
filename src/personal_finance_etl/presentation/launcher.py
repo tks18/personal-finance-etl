@@ -112,12 +112,20 @@ def build_argument_parser() -> argparse.ArgumentParser:
 
 
 def _ensure_stdio_streams() -> None:
-    """Ensure sys.stdout and sys.stderr are writable in windowed (console=False) builds."""
+    """Ensure stdio streams are writable and UTF-8 encoded on Windows consoles and pipes."""
     # pylint: disable=consider-using-with
     if sys.stdout is None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
     if sys.stderr is None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    if sys.platform == "win32":
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                if hasattr(stream, "reconfigure"):
+                    # Exception TYP-005 [UNTYPED_EXTERNAL_BOUNDARY]: Windows TextIOWrapper dynamic reconfiguration
+                    stream.reconfigure(encoding="utf-8")  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType]
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass
 
 
 def _launch_desktop(
