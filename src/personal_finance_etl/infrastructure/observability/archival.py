@@ -19,12 +19,14 @@ import json
 import sqlite3
 import zlib
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
-from personal_finance_etl.infrastructure.control_plane.facade import ControlPlane
 from personal_finance_etl.infrastructure.observability.diagnostics import (
     get_observability_diagnostics,
 )
+
+if TYPE_CHECKING:
+    from personal_finance_etl.infrastructure.control_plane.facade import ControlPlane
 
 diagnostics = get_observability_diagnostics("personal_finance_etl.observability.archival")
 
