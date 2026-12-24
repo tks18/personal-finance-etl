@@ -753,7 +753,17 @@ The Pipeline Control & Diagnostics console also exposes Core's existing `doctor`
 
 ## One Windows distributable, multiple entry points
 
-For standalone packaging, `main.spec` builds a single console-enabled `PFETL.exe` with bundled package metadata. The same executable supports version probes, piped CLI runs and GUI launches. Studio uses hidden-console process creation on Windows for its delegated launches; the native Core desktop remains a separate configuration window.
+For standalone Windows packaging, `main.spec` builds a OneDir dual-launcher bundle under `dist/windows/PFETL/`:
+
+- `PFETL.exe` (`console=True`): canonical PATH, CLI, probe, diagnostics, and pipeline endpoint.
+- `PFETL Desktop.exe` (`console=False`): windowed desktop shortcut target with no terminal flash.
+- `_internal/`: shared PyInstaller runtime payload (do not copy either executable alone out of this directory).
+
+Use `uv run poe build:windows` to build and verify the OneDir bundle, compile the per-user Inno Setup installer (`PFETL-Core-<version>-windows-x64-setup.exe`), and package the portable ZIP (`PFETL-Core-<version>-windows-x64-portable.zip`) with SHA-256 checksums under `dist/windows/release/`.
+
+The installer adds `%LOCALAPPDATA%\Programs\PFETL\Core\bin` to your user `PATH` by default (opt-out available) without touching unrelated entries or your financial data/config folders. After installing, reopen your terminal and verify with `where.exe pfetl` or `Get-Command pfetl -All`.
+
+When PFETL Core closes, it stops any managed Analytics Studio child process (while still refusing normal close if a Studio-initiated Core refresh holds `.refresh.lock`) and uses a Windows Job Object (`KILL_ON_JOB_CLOSE`) to prevent orphaned background Studio processes on crashes or forced closes. Studio uses hidden-console process creation on Windows for its delegated launches; the native Core desktop remains a separate configuration window.
 
 Installed `pfetl` and `python -m personal_finance_etl` entry points share the same command contract.
 
