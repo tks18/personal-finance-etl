@@ -15,9 +15,32 @@ def dev():
 
 
 def build():
-    """Build the executable using PyInstaller."""
-    print("Building executable with PyInstaller...")
-    sys.exit(subprocess.call(["pyinstaller", "--clean", "-y", "main.spec"]))
+    """Build the Windows OneDir dual-launcher bundle using PyInstaller."""
+    from scripts.windows_packaging import build_onedir
+
+    print("Building Windows OneDir bundle with PyInstaller...")
+    sys.exit(build_onedir())
+
+
+def build_installer():
+    """Compile the Inno Setup per-user installer from the verified OneDir bundle."""
+    from scripts.windows_packaging import build_installer as run_build_installer
+
+    sys.exit(run_build_installer())
+
+
+def build_portable():
+    """Package the verified OneDir bundle into a portable ZIP archive."""
+    from scripts.windows_packaging import build_portable as run_build_portable
+
+    sys.exit(run_build_portable())
+
+
+def build_windows():
+    """Build the OneDir bundle, Inno Setup installer, and portable ZIP archive."""
+    from scripts.windows_packaging import build_windows as run_build_windows
+
+    sys.exit(run_build_windows())
 
 def release_preview():
     """Preview release notes for the latest version in CHANGELOG.md."""

@@ -1,12 +1,16 @@
 # -*- mode: python ; coding: utf-8 -*-
-import PyInstaller.config
-from PyInstaller.utils.hooks import copy_metadata, collect_data_files, collect_submodules, collect_dynamic_libs
+import os
 
-PyInstaller.config.CONF['upx_dir'] = r"C:\Tools\_bins_\upx"
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
+
+spec_root = os.path.abspath(SPECPATH)
+src_root = os.path.join(spec_root, 'src')
+icon_path = os.path.join(src_root, 'personal_finance_etl', 'presentation', 'assets', 'logo.ico')
+version_path = os.path.join(spec_root, 'version_info.txt')
 
 datas = [
-    ('README.md', '.'),
-    ('src/personal_finance_etl/presentation/assets', 'presentation/assets'),
+    (os.path.join(spec_root, 'README.md'), '.'),
+    (os.path.join(src_root, 'personal_finance_etl', 'presentation', 'assets'), 'presentation/assets'),
 ]
 datas += collect_data_files('personal_finance_etl')
 datas += copy_metadata('personal-finance-etl')
@@ -31,10 +35,9 @@ hiddenimports = [
 ]
 hiddenimports += collect_submodules('personal_finance_etl')
 
-
 a = Analysis(
-    ['main.py'],
-    pathex=['.'],
+    [os.path.join(spec_root, 'main.py')],
+    pathex=[spec_root, src_root],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
@@ -55,7 +58,7 @@ a = Analysis(
         'duckdb.tests', 'psutil.tests', 'cryptography',
         'PIL.ImageQt', 'PIL.ImageWebP',
         'mypy', 'mypyc', 'pyright', 'black', 'isort', 'ruff',
-        'poethepoet', 'pyinstaller', 'tkreload', 'vulture'
+        'poethepoet', 'pyinstaller', 'tkreload', 'vulture',
     ],
     noarchive=False,
     optimize=1,
@@ -65,14 +68,13 @@ pyz = PYZ(a.pure)
 exe_cli = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name='PFETL',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     runtime_tmpdir=None,
     console=True,
@@ -81,6 +83,40 @@ exe_cli = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon='src/personal_finance_etl/presentation/assets/logo.ico',
-    version='version_info.txt',
+    icon=icon_path,
+    version=version_path,
+)
+
+exe_desktop = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name='PFETL Desktop',
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    runtime_tmpdir=None,
+    console=False,
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+    icon=icon_path,
+    version=version_path,
+)
+
+coll = COLLECT(
+    exe_cli,
+    exe_desktop,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name='PFETL',
+    contents_directory='_internal',
 )
