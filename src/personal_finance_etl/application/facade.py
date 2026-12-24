@@ -54,6 +54,10 @@ from personal_finance_etl.infrastructure.configuration.toml_store import (
 from personal_finance_etl.infrastructure.preferences import PreferencesManager
 from personal_finance_etl.infrastructure.recovery.backup import SystemBackupManager
 from personal_finance_etl.infrastructure.studio import StudioProcessService
+from personal_finance_etl.infrastructure.studio.resolver import (
+    DiscoveredStudio,
+    discover_studio_executables,
+)
 
 __all__ = ["ContainerProtocol", "PersonalFinanceEngine"]
 
@@ -423,6 +427,10 @@ class PersonalFinanceEngine:  # pylint: disable=too-many-public-methods
     def get_recent_studio_executables(self) -> list[str]:
         """Fetch list of recently selected Studio executable paths."""
         return self._prefs.get_recent_studio_executables()
+
+    def discover_studio_executables(self) -> list[DiscoveredStudio]:
+        """Return unique available Studio installations across known local sources."""
+        return discover_studio_executables(self.get_recent_studio_executables())
 
     def get_active_studio_executable(self) -> str | None:
         """Fetch currently selected custom Studio executable path, if any."""
