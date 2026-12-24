@@ -26,10 +26,16 @@ Does not own
 Author: Sudharshan TK
 """
 
-from personal_finance_etl.application.facade import PersonalFinanceEngine
-from personal_finance_etl.presentation.cli.app import main_cli
-from personal_finance_etl.presentation.desktop.app import DesktopApp
-from personal_finance_etl.presentation.launcher import main as run_app
+from __future__ import annotations
+
+import importlib
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from personal_finance_etl.application.facade import PersonalFinanceEngine
+    from personal_finance_etl.presentation.cli.app import main_cli
+    from personal_finance_etl.presentation.desktop.app import DesktopApp
+    from personal_finance_etl.presentation.launcher import main as run_app
 
 __all__ = [
     "PACKAGE_NAME",
@@ -41,6 +47,30 @@ __all__ = [
     "run_app",
 ]
 
-__version__ = "13.1.3"
+__version__ = "13.1.4"
 __author__ = "Sudharshan TK"
 PACKAGE_NAME = "personal-finance-etl"
+
+_LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "PersonalFinanceEngine": ("personal_finance_etl.application.facade", "PersonalFinanceEngine"),
+    "DesktopApp": ("personal_finance_etl.presentation.desktop.app", "DesktopApp"),
+    "main_cli": ("personal_finance_etl.presentation.cli.app", "main_cli"),
+    "run_app": ("personal_finance_etl.presentation.launcher", "main"),
+}
+
+
+def __getattr__(name: str) -> object:
+    """Resolve top-level public exports lazily to keep startup lightweight."""
+    target = _LAZY_EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attr_name = target
+    module = importlib.import_module(module_name)
+    value: object = getattr(module, attr_name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    """Expose static and lazy public attributes for introspection."""
+    return sorted(set(globals()) | set(__all__))

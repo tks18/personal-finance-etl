@@ -2,6 +2,41 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [13.1.4](https://github.com/tks18/personal-finance-etl/compare/13.1.3...13.1.4) (2026-12-24)
+
+
+### Features 🔥
+
+* **studio:** support dual-launcher bundles and auto discovery ([3ae57ff](https://github.com/tks18/personal-finance-etl/commit/3ae57ff98d39adc113f5d484312de9fa9f838bf9))
+
+
+### Bug Fixes 🛠
+
+* **observability:** break latent control plane import cycle ([089c554](https://github.com/tks18/personal-finance-etl/commit/089c554d904d6d7dd863a31c815661c645eb611d))
+* **paths:** keep frozen resource lookup inside app bundle ([abe316b](https://github.com/tks18/personal-finance-etl/commit/abe316be936cbfc891c903afff761f75a1907429))
+* **studio:** handoff console endpoint and prevent orphan processes ([36534c2](https://github.com/tks18/personal-finance-etl/commit/36534c2a51014c9e2c5628f01d0d39daa6329c67))
+
+
+### Build System 🏗
+
+* **windows:** add onedir spec, installer, and portable zip build ([06c9229](https://github.com/tks18/personal-finance-etl/commit/06c9229b342983088089e2e5e2af1b04b0191982))
+
+
+### Docs 📃
+
+* **readme:** document windows onedir layout and installer usage ([b082e3a](https://github.com/tks18/personal-finance-etl/commit/b082e3a00c35bcda071f29e0bbe650ab29d06b24))
+
+
+### Tests 🧪
+
+* **distribution:** cover lazy startup, resolver, and handoff ([dcaa99f](https://github.com/tks18/personal-finance-etl/commit/dcaa99f1d7a7cbe12baf6259d52ccf041fd448f3))
+
+
+### Performance Improvements 🏎
+
+* **startup:** make package exports and launcher imports lazy ([705a383](https://github.com/tks18/personal-finance-etl/commit/705a383eacf232c4e0ddf7c87a372655d336bf06))
+* **startup:** make package exports and launcher imports lazy ([5e369bd](https://github.com/tks18/personal-finance-etl/commit/5e369bda7fe4874c18041748e087bcfad9912d0b))
+
 ### [13.1.3](https://github.com/tks18/personal-finance-etl/compare/13.1.2...13.1.3) (2026-12-23)
 
 

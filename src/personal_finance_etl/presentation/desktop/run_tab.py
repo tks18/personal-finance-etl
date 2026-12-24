@@ -481,23 +481,25 @@ class RunTab(BaseEngineTab):  # pylint: disable=too-many-instance-attributes
             self.on_show_studio_logs()
 
     def _reload_studio_exe_menu(self) -> None:
-        """Populate the Studio executable dropdown from remembered recent paths."""
+        """Populate the Studio executable dropdown from discovered and remembered paths."""
         auto_label = "Auto (Global CLI / Installed)"
         self._studio_exe_map = {auto_label: None}
         values = [auto_label]
         active = self.engine.get_active_studio_executable()
-        for path_str in self.engine.get_recent_studio_executables():
-            label = f"{os.path.basename(path_str)} — {path_str}"
-            self._studio_exe_map[label] = path_str
-            values.append(label)
+        active_norm = os.path.normcase(os.path.abspath(active)) if active else None
+        selected_label = auto_label
+
+        for item in self.engine.discover_studio_executables():
+            self._studio_exe_map[item.label] = item.executable_path
+            values.append(item.label)
+            if (
+                active_norm is not None
+                and os.path.normcase(os.path.abspath(item.executable_path)) == active_norm
+            ):
+                selected_label = item.label
+
         self.run_studio_exe_menu.configure(values=values)
-        if active:
-            active_label = f"{os.path.basename(active)} — {active}"
-            self.run_studio_exe_var.set(
-                active_label if active_label in self._studio_exe_map else auto_label
-            )
-        else:
-            self.run_studio_exe_var.set(auto_label)
+        self.run_studio_exe_var.set(selected_label)
 
     def _on_studio_exe_selected(self, selection: str) -> None:
         """Persist user selection of Auto vs a remembered Studio executable path."""

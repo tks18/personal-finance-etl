@@ -15,6 +15,8 @@ Does not own
 
 from __future__ import annotations
 
+import atexit
+import ctypes
 import json
 import os
 import subprocess
@@ -23,8 +25,10 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import weakref
 import webbrowser
 from collections import deque
+from ctypes import wintypes
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Literal, cast
@@ -41,7 +45,10 @@ from personal_finance_etl.contracts.studio import (
     StudioStatus,
 )
 from personal_finance_etl.infrastructure.filesystem.paths import get_temp_dir
-from personal_finance_etl.infrastructure.studio.resolver import resolve_studio_executable
+from personal_finance_etl.infrastructure.studio.resolver import (
+    StudioBundleError,
+    resolve_studio_executable,
+)
 
 __all__ = [
     "CORE_PARENT_EXE_ENV",
@@ -68,19 +75,148 @@ _STOP_GRACE_SECONDS = 5.0
 _POLL_INTERVAL_SECONDS = 0.25
 
 
+_CONSOLE_CORE_NAME = "PFETL.exe"
+_WINDOWED_CORE_NAME = "pfetl desktop.exe"
+_JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+
+
+class _JobObjectBasicLimitInfo(ctypes.Structure):  # pylint: disable=too-few-public-methods
+    _fields_ = [
+        ("PerProcessUserTimeLimit", ctypes.c_int64),
+        ("PerJobUserTimeLimit", ctypes.c_int64),
+        ("LimitFlags", wintypes.DWORD),
+        ("MinimumWorkingSetSize", ctypes.c_size_t),
+        ("MaximumWorkingSetSize", ctypes.c_size_t),
+        ("ActiveProcessLimit", wintypes.DWORD),
+        ("Affinity", ctypes.c_size_t),
+        ("PriorityClass", wintypes.DWORD),
+        ("SchedulingClass", wintypes.DWORD),
+    ]
+
+
+class _IoCounters(ctypes.Structure):  # pylint: disable=too-few-public-methods
+    _fields_ = [
+        ("ReadOperationCount", ctypes.c_uint64),
+        ("WriteOperationCount", ctypes.c_uint64),
+        ("OtherOperationCount", ctypes.c_uint64),
+        ("ReadTransferCount", ctypes.c_uint64),
+        ("WriteTransferCount", ctypes.c_uint64),
+        ("OtherTransferCount", ctypes.c_uint64),
+    ]
+
+
+class _JobObjectExtendedLimitInfo(ctypes.Structure):  # pylint: disable=too-few-public-methods
+    _fields_ = [
+        ("BasicLimitInformation", _JobObjectBasicLimitInfo),
+        ("IoInfo", _IoCounters),
+        ("ProcessMemoryLimit", ctypes.c_size_t),
+        ("JobMemoryLimit", ctypes.c_size_t),
+        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+        ("PeakJobMemoryUsed", ctypes.c_size_t),
+    ]
+
+
+def _create_kill_on_close_job(proc: subprocess.Popen[str]) -> int | None:
+    """Attach a Windows child process to a Job Object that terminates it on handle close."""
+    if sys.platform != "win32":
+        return None
+    proc_handle = getattr(proc, "_handle", None)
+    if not isinstance(proc_handle, int) or proc_handle <= 0:
+        return None
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+        kernel32.SetInformationJobObject.restype = wintypes.BOOL
+        kernel32.SetInformationJobObject.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+        ]
+        kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+        kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+        job = kernel32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+        info = _JobObjectExtendedLimitInfo()
+        info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        ok = kernel32.SetInformationJobObject(
+            job,
+            _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+        )
+        if not ok or not kernel32.AssignProcessToJobObject(job, wintypes.HANDLE(proc_handle)):
+            kernel32.CloseHandle(job)
+            return None
+        return int(job)
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
+def _close_win32_handle(handle: int | None) -> None:
+    """Close a Win32 handle safely if valid."""
+    if sys.platform != "win32" or handle is None or handle <= 0:
+        return
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle(wintypes.HANDLE(handle))
+    except (OSError, AttributeError, ValueError):
+        pass
+
+
+def _resolve_parent_command_executable() -> str:
+    """Resolve the command endpoint executable for the running Core host.
+
+    In a dual-launcher OneDir bundle, when running as the windowed desktop
+    launcher, route Studio command/probe calls through the sibling console
+    executable while keeping the live desktop PID for window focus.
+    """
+    is_frozen = bool(getattr(sys, "frozen", False) or getattr(sys, "_MEIPASS", None))
+    if not is_frozen:
+        return os.path.abspath(sys.executable)
+
+    exe_path = Path(os.path.abspath(sys.executable))
+    if exe_path.name.lower() == _WINDOWED_CORE_NAME and (exe_path.parent / "_internal").is_dir():
+        console_peer = exe_path.parent / _CONSOLE_CORE_NAME
+        if console_peer.is_file():
+            return str(console_peer)
+        raise RuntimeError(
+            f"PFETL Core bundle at '{exe_path.parent}' is incomplete: "
+            f"missing console executable '{_CONSOLE_CORE_NAME}'. Reinstall or repair Core."
+        )
+    return str(exe_path)
+
+
 def _resolve_parent_core_env() -> dict[str, str]:
     """Return environment hints identifying the running Core host process.
 
-    Preserves the invocation path via ``os.path.abspath`` without dereferencing
-    virtual-environment interpreter symlinks.
+    Distinguishes the CLI command endpoint executable from the live window-owner
+    PID. Preserves virtual-environment interpreter symlinks via ``os.path.abspath``.
     """
     is_frozen = bool(getattr(sys, "frozen", False) or getattr(sys, "_MEIPASS", None))
-    exe_path = os.path.abspath(sys.executable)
     return {
-        CORE_PARENT_EXE_ENV: exe_path,
+        CORE_PARENT_EXE_ENV: _resolve_parent_command_executable(),
         CORE_PARENT_MODE_ENV: "executable" if is_frozen else "module",
         CORE_PARENT_PID_ENV: str(os.getpid()),
     }
+
+
+def _shutdown_service_on_exit(service_ref: weakref.ReferenceType[StudioProcessService]) -> None:
+    """Terminate any still-running managed Studio process when the host interpreter exits."""
+    service = service_ref()
+    if service is not None:
+        try:
+            service.shutdown()
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
 
 
 def _probe_healthz(health_url: str, timeout: float = 0.75) -> dict[str, object] | None:
@@ -147,12 +283,14 @@ class StudioProcessService(StudioProcessController):  # pylint: disable=too-many
         self._last_exit_code: int | None = None
 
         self._process: subprocess.Popen[str] | None = None
+        self._job_handle: int | None = None
         self._reader_threads: list[threading.Thread] = []
         self._startup_thread: threading.Thread | None = None
         self._launch_generation: int = 0
 
         self._log_queue: deque[StudioLogLine] = deque(maxlen=_MAX_LOG_LINES)
         self._recent_stderr: deque[str] = deque(maxlen=_RECENT_STDERR_LIMIT)
+        atexit.register(_shutdown_service_on_exit, weakref.ref(self))
 
     def _snapshot_locked(self) -> StudioStateSnapshot:
         """Build an immutable state snapshot while holding `self._lock`."""
@@ -310,14 +448,28 @@ class StudioProcessService(StudioProcessController):  # pylint: disable=too-many
                 if self._process.poll() is None:
                     return self._snapshot_locked()
 
-            cmd = resolve_studio_executable(
-                request.configured_executable,
-                prefer_global_cli=request.prefer_global_cli,
-            )
+            try:
+                cmd = resolve_studio_executable(
+                    request.configured_executable,
+                    prefer_global_cli=request.prefer_global_cli,
+                )
+            except StudioBundleError as exc:
+                self._status = StudioStatus.FAILED
+                self._runtime = None
+                self._error_message = str(exc)
+                return self._snapshot_locked()
             if cmd is None:
                 self._status = StudioStatus.FAILED
                 self._runtime = None
                 self._error_message = "Analytics Studio is not installed/bundled."
+                return self._snapshot_locked()
+
+            try:
+                parent_env = _resolve_parent_core_env()
+            except RuntimeError as exc:
+                self._status = StudioStatus.FAILED
+                self._runtime = None
+                self._error_message = str(exc)
                 return self._snapshot_locked()
 
             self._cleanup_runtime_file()
@@ -333,7 +485,7 @@ class StudioProcessService(StudioProcessController):  # pylint: disable=too-many
             argv = self._build_launch_argv(cmd.argv_prefix, request)
             child_env = os.environ.copy()
             child_env[STUDIO_OWNER_ENV] = STUDIO_OWNER_VALUE
-            child_env.update(_resolve_parent_core_env())
+            child_env.update(parent_env)
             creation_flags = (
                 int(getattr(subprocess, "CREATE_NO_WINDOW", 0)) if sys.platform == "win32" else 0
             )
@@ -355,6 +507,7 @@ class StudioProcessService(StudioProcessController):  # pylint: disable=too-many
                 return self._snapshot_locked()
 
             self._process = proc
+            self._job_handle = _create_kill_on_close_job(proc)
             self._status = StudioStatus.STARTING
             self._launch_generation += 1
             generation = self._launch_generation
@@ -546,14 +699,18 @@ class StudioProcessService(StudioProcessController):  # pylint: disable=too-many
                 if stopped is not None:
                     return stopped
                 proc = self._process
-                runtime = self._runtime
+                runtime = self._runtime or _parse_runtime_file(self._runtime_file)
                 threads = list(self._reader_threads)
+                job_handle = self._job_handle
+                self._job_handle = None
                 if proc is None:
+                    _close_win32_handle(job_handle)
                     return self._snapshot_locked()
                 self._launch_generation += 1
                 self._status = StudioStatus.STOPPING
 
             self._terminate_process(proc, runtime=runtime)
+            _close_win32_handle(job_handle)
             for thread in threads:
                 thread.join(timeout=1.0)
 
