@@ -311,3 +311,34 @@ def test_discover_studio_executables_deduplicates_and_skips_missing(tmp_path: Pa
     assert found[0].label.startswith("[Installed]")
     assert found[1].label.startswith("[PATH]")
     assert found[2].label.startswith("[Recent]")
+
+
+def test_job_handle_released_on_unexpected_exit(tmp_path: Path) -> None:
+    svc = StudioProcessService(runtime_dir=tmp_path / "rt")
+    dead_proc = MagicMock()
+    dead_proc.poll.return_value = 3
+    with svc._lock:
+        svc._process = dead_proc
+        svc._status = StudioStatus.READY
+        svc._job_handle = 12345
+
+    with patch(
+        "personal_finance_etl.infrastructure.studio.process_service._close_win32_handle"
+    ) as mock_close:
+        state = svc.get_state()
+
+    assert state.status == StudioStatus.FAILED
+    assert state.last_exit_code == 3
+    assert svc._job_handle is None
+    mock_close.assert_called_once_with(12345)
+
+
+def test_installer_script_enforces_safe_path_and_upgrade_guards() -> None:
+    iss_path = Path(__file__).resolve().parents[1] / "packaging" / "windows" / "core.iss"
+    text = iss_path.read_text(encoding="utf-8")
+    assert "CloseApplications=no" in text
+    assert "[InstallDelete]" not in text
+    assert "RegQueryValueExW" in text
+    assert "ExpandEnvironmentStringsW" in text
+    assert "CreateToolhelp32Snapshot" in text
+    assert "RemoveOwnedTokenOnce" in text
