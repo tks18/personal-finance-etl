@@ -34,10 +34,21 @@ def resource_path(relative_path: str) -> str:
     str
         Resolved absolute filesystem path.
     """
-    # 1. PyInstaller frozen executable (_MEIPASS)
+    # 1. PyInstaller frozen bundle (never fall back to caller's working directory)
     meipass = getattr(sys, "_MEIPASS", None)
-    if meipass is not None:
-        return os.path.join(str(meipass), relative_path)
+    is_frozen = bool(getattr(sys, "frozen", False) or meipass is not None)
+    if is_frozen:
+        if meipass is not None:
+            meipass_candidate = os.path.join(str(meipass), relative_path)
+            if os.path.exists(meipass_candidate):
+                return meipass_candidate
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        exe_candidate = os.path.join(exe_dir, relative_path)
+        if os.path.exists(exe_candidate):
+            return exe_candidate
+        if meipass is not None:
+            return os.path.join(str(meipass), relative_path)
+        return exe_candidate
 
     # 2. Local workspace directory
     local_path = os.path.join(os.path.abspath("."), relative_path)
