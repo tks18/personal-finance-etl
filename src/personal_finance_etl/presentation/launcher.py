@@ -22,10 +22,6 @@ import multiprocessing
 import os
 import sys
 
-from personal_finance_etl.application.studio import validate_readable_profile_file
-from personal_finance_etl.presentation.cli.app import main_cli
-from personal_finance_etl.presentation.desktop.app import DesktopApp
-
 __all__ = ["build_argument_parser", "main"]
 
 try:
@@ -124,6 +120,27 @@ def _ensure_stdio_streams() -> None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
 
+def _launch_desktop(
+    *,
+    initial_config_path: str | None = None,
+    initial_rules_path: str | None = None,
+) -> None:
+    """Import and start the CustomTkinter desktop console only when GUI mode is requested."""
+    from personal_finance_etl.presentation.desktop.app import (
+        DesktopApp,  # pylint: disable=import-outside-toplevel
+    )
+
+    if initial_config_path is not None and initial_rules_path is not None:
+        app = DesktopApp(
+            initial_config_path=initial_config_path,
+            initial_rules_path=initial_rules_path,
+        )
+    else:
+        app = DesktopApp()
+    # Exception TYP-003 [THIRD_PARTY_TYPING_GAP]: CustomTkinter untyped mainloop dispatch
+    app.mainloop()  # pyright: ignore[reportUnknownMemberType]
+
+
 def main() -> None:
     """Canonical entrypoint function for pfetl executable."""
     multiprocessing.freeze_support()
@@ -142,24 +159,28 @@ def main() -> None:
             )
             sys.exit(2)
         if raw_cfg is not None and raw_rules is not None:
+            from personal_finance_etl.application.studio import (  # pylint: disable=import-outside-toplevel
+                validate_readable_profile_file,
+            )
+
             for raw_path, label in ((raw_cfg, "Settings"), (raw_rules, "FinancialRules")):
                 err = validate_readable_profile_file(raw_path, label)
                 if err is not None:
                     sys.stderr.write(f"Error: {err}\n")
                     sys.exit(1)
-            app = DesktopApp(
+            _launch_desktop(
                 initial_config_path=os.path.abspath(raw_cfg),
                 initial_rules_path=os.path.abspath(raw_rules),
             )
         else:
-            app = DesktopApp()
-        # Exception TYP-003 [THIRD_PARTY_TYPING_GAP]: CustomTkinter untyped mainloop dispatch
-        app.mainloop()  # pyright: ignore[reportUnknownMemberType]
+            _launch_desktop()
     elif args.command is None or getattr(args, "gui", False):
-        app = DesktopApp()
-        # Exception TYP-003 [THIRD_PARTY_TYPING_GAP]: CustomTkinter untyped mainloop dispatch
-        app.mainloop()  # pyright: ignore[reportUnknownMemberType]
+        _launch_desktop()
     else:
+        from personal_finance_etl.presentation.cli.app import (
+            main_cli,  # pylint: disable=import-outside-toplevel
+        )
+
         main_cli(args)
 
 
